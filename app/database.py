@@ -3,7 +3,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from .config import read_legacy, retire_legacy
-from .migrations import SCHEMA_VERSION, upgrade
+from .migrations import SCHEMA_VERSION, has_time_column, upgrade
 
 
 @contextmanager
@@ -21,7 +21,8 @@ def connect(path: Path, config_path: Path):
         db.execute("PRAGMA foreign_keys=ON")
         config = read_legacy(config_path)
         saved = None
-        if db.execute("PRAGMA user_version").fetchone()[0] != SCHEMA_VERSION:
+        version = db.execute("PRAGMA user_version").fetchone()[0]
+        if version != SCHEMA_VERSION or not has_time_column(db):
             with write(db):
                 saved = upgrade(db, path, config.get("current_table", "tasks"))
         retire_legacy(config_path, config)

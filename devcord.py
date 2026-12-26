@@ -113,7 +113,8 @@ def output_tasks(tasks, table, output, path, tree, root_id=None):
     if output == "text" and not tree:
         for item in records:
             click.echo(
-                f"{item['id']}) Title: {item['title']}\n- Description: {item['description']}\n- Deadline: {item['deadline']}",
+                f"Title: {item['title']}\n- Description: {item['description']}\n"
+                f"- Deadline: {item['deadline']}\n- Time Spent: {item['time_spent']}m",
                 file=path,
             )
         return
@@ -219,6 +220,7 @@ def tasks(
 @cli.command()
 @click.option("-id", "--task-id", type=int)
 @click.option("-n", "--name")
+@click.option("-tm", "--time", "minutes", type=int, help="Add minutes to time spent.")
 @click.option("-ar", "--archive", is_flag=True, help="Pick from completed tasks.")
 @click.option("-dl", "--delete", is_flag=True)
 @click.option("-st", "--subtasks", is_flag=True)
@@ -226,6 +228,7 @@ def tasks(
 def task(
     task_id,
     name,
+    minutes,
     archive,
     delete,
     subtasks,
@@ -244,7 +247,10 @@ def task(
     dates = filters(today, week, when)
     states = statuses(inprogress, completed, pending)
     editing = bool(
-        states or dates or desc or any(x is not None for x in (name, priority, label))
+        states
+        or dates
+        or desc
+        or any(x is not None for x in (name, priority, label, minutes))
     )
     if sum((editing, delete, subtasks)) != 1 or len(states) > 1:
         raise click.UsageError(
@@ -274,6 +280,7 @@ def task(
         label=label,
         deadline=dates[1] if dates else None,
         status=states[0] if states else None,
+        minutes=minutes or 0,
         delete=delete,
     )
 
@@ -370,6 +377,7 @@ def edit_menu(db, table, task_id, archive):
         "priority": "Set priority",
         "label": "Set label",
         "when": "Set deadline",
+        "minutes": "Add time spent",
         "inprogress": "Mark in progress",
         "completed": "Mark completed",
         "pending": "Mark pending",
@@ -393,6 +401,10 @@ def edit_menu(db, table, task_id, archive):
         )
     elif action == "label":
         value = click.prompt("Label", default=current.label or "")
+    elif action == "minutes":
+        value = click.prompt(
+            f"Minutes to add (currently {current.time_spent}m)", type=int
+        )
     elif action == "when":
         value = click.prompt("Deadline (DD/MM/YYYY or +days)")
     elif action == "delete":
@@ -404,6 +416,7 @@ def edit_menu(db, table, task_id, archive):
 @cli.command()
 @click.argument("task_id", type=int, required=False)
 @click.option("-n", "--name")
+@click.option("-tm", "--time", "minutes", type=int, help="Add minutes to time spent.")
 @click.option("-ar", "--archive", is_flag=True, help="Pick from completed tasks.")
 @task_options
 @click.pass_context

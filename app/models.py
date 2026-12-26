@@ -20,6 +20,7 @@ class Task:
     priority: int
     label: str | None
     subtasks: int
+    time_spent: int
 
     @classmethod
     def from_row(cls, row):

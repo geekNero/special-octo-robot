@@ -151,7 +151,7 @@ def test_unknown_columns_are_reported_without_exposing_records(run):
         assert db.execute("SELECT custom FROM tasks").fetchone()[0] == "private content"
 
 
-def test_published_1_1_0_time_spent_is_retained_only_in_backup(run):
+def test_published_1_1_0_time_spent_survives_upgrade(run):
     path, config = legacy_database()
     config.write_text(json.dumps({"current_table": "Lab", "version": "1.1.0"}))
     with closing(sqlite3.connect(path)) as db, db:
@@ -170,12 +170,93 @@ def test_published_1_1_0_time_spent_is_retained_only_in_backup(run):
         == "tasks"
     )
     with closing(sqlite3.connect(path)) as db:
-        assert "time_spent" not in {
-            row[1] for row in db.execute("PRAGMA table_info(tasks)")
-        }
+        assert db.execute(
+            "SELECT count(*) FROM tasks WHERE time_spent=600"
+        ).fetchone() == (2,)
+        assert db.execute("PRAGMA user_version").fetchone() == (1,)
     (backup,) = path.parent.glob("*.bak")
     with closing(sqlite3.connect(backup)) as db:
         assert db.execute("SELECT time_spent FROM Devcord WHERE id=1").fetchone() == (
             600,
         )
         assert db.execute("SELECT time_spent FROM Lab WHERE id=1").fetchone() == (600,)
+
+
+def earlier_development_db():
+    """Simulate imported lists on the earlier build, without a time column."""
+    path, config = legacy_database()
+    with closing(sqlite3.connect(path)) as db, db:
+        for name, minutes in (("tasks", 15), ("jira", 40), ("task_lists", 10)):
+            db.execute(f"ALTER TABLE {name} ADD COLUMN time_spent INTEGER DEFAULT 0")
+            db.execute(f"UPDATE {name} SET time_spent=? WHERE id=1", (minutes,))
+        db.execute("UPDATE jira SET time_spent=12 WHERE id=5")
+    from app.database import connect
+
+    db, source = connect(path, config)
+    with closing(db), db:
+        db.execute("ALTER TABLE tasks DROP COLUMN time_spent")
+        db.execute(
+            "UPDATE tasks SET title='revised', priority=4 WHERE list_id=2 AND id=1"
+        )
+        db.execute("DELETE FROM tasks WHERE list_id=3")
+        db.execute(
+            "INSERT INTO tasks(list_id,id,title,status) VALUES(3,1,'unrelated','Pending')"
+        )
+    return path, source
+
+
+def test_restore_minutes_across_lists_without_reverting_work(run):
+    from app.recovery import restore_time
+
+    path, source = earlier_development_db()
+    original = source.read_bytes()
+    saved, restored, skipped = restore_time(path, source)
+    assert (restored, skipped) == (3, 1)
+    assert source.read_bytes() == original
+    with closing(sqlite3.connect(saved)) as snapshot:
+        assert "time_spent" not in {
+            row[1] for row in snapshot.execute("PRAGMA table_info(tasks)")
+        }
+        assert snapshot.execute(
+            "SELECT title FROM tasks WHERE list_id=2 AND id=1"
+        ).fetchone() == ("revised",)
+    items = json.loads(run("list", "-st", "--json").output)
+    assert {t["title"]: t["time_spent"] for t in items} == {"revised": 40, "child": 12}
+    assert next(t["priority"] for t in items if t["id"] == 1) == 4
+    assert (
+        json.loads(run("list", "-tb", "tasks", "--json").output)[0]["time_spent"] == 15
+    )
+    assert (
+        json.loads(run("list", "-tb", "task_lists", "--json").output)[0]["time_spent"]
+        == 0
+    )
+    run("task", "-id", "1", "-tm", "5")
+    _, restored, skipped = restore_time(path, source)
+    assert (restored, skipped) == (0, 4)
+    assert json.loads(run("list", "--json").output)[0]["time_spent"] == 45
+
+
+def test_recovery_refuses_invalid_source():
+    from app.recovery import restore_time
+
+    path, source = earlier_development_db()
+    original = path.read_bytes()
+    with pytest.raises(ValueError):
+        restore_time(path, path)
+    with pytest.raises(sqlite3.OperationalError):
+        restore_time(path, source.with_suffix(".missing"))
+    assert path.read_bytes() == original
+    assert not source.with_suffix(".missing").exists()
+
+
+def test_development_build_can_log_minutes_before_recovery(run):
+    from app.recovery import restore_time
+
+    path, source = earlier_development_db()
+    run("task", "-id", "1", "-tm", "7")
+    assert len(list(path.parent.glob("data.db.pre-time-*.bak"))) == 1
+    _, restored, skipped = restore_time(path, source)
+    assert (restored, skipped) == (2, 2)
+    assert json.loads(run("list", "--json").output)[0]["time_spent"] == 7
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute("PRAGMA user_version").fetchone() == (1,)

@@ -200,3 +200,43 @@ def test_subtask_tree_layout(run):
     assert subtree.strip().startswith("Child\nPriority: 5")
     assert "Parent" not in subtree and "tasks" not in subtree
     assert "Leaf" in subtree
+
+
+def test_polybar_time_and_human_output(run, monkeypatch):
+    def no_picker(*_):
+        pytest.fail("Headless calls must not open the picker")
+
+    monkeypatch.setattr("app.helper.choose", no_picker)
+    run("add", "Primary")
+    run("lists", "create", "Lab")
+    run("add", "Review", "-tb", "Lab")
+    assert run("task", "-tb", "Lab", "-id", "1", "-tm", "15").output == ""
+    run("task", "--table", "Lab", "--task-id", "1", "--time", "10", "-i")
+    run("edit", "1", "-tb", "Lab", "--time", "-2")
+    run("edit", "1", "-tb", "Lab", "--priority", "4")
+    assert json.loads(run("list", "--json").output)[0]["time_spent"] == 0
+    row = json.loads(run("tasks", "-l", "-o", "json", "-tb", "Lab", "-i").output)[0]
+    assert (row["id"], row["time_spent"], row["priority"]) == (1, 23, 4)
+    table = run("list", "-tb", "Lab").output
+    assert "ID" not in table and "Time Spent" in table and "23m" in table
+    assert "23m" in run("list", "-tb", "Lab", "-st").output
+    assert "Time Spent: 23m" in run("list", "-tb", "Lab", "-o", "text").output
+
+
+def test_picker_time_updates_child_only(run, monkeypatch):
+    run("add", "Parent")
+    run("add", "Child", "--parent-id", "1")
+
+    def pick(items, title):
+        target = "Add time spent" if title == "Edit action" else "Child"
+        return next(item.id for item in items if item.title == target)
+
+    monkeypatch.setattr("app.helper.choose", pick)
+    run("edit", input="7\n")
+    run("task", "-tm", "3")
+    run("edit", "--time", "0")
+    result = json.loads(run("list", "-st", "--json").output)
+    assert {row["title"]: row["time_spent"] for row in result} == {
+        "Parent": 0,
+        "Child": 10,
+    }

@@ -28,6 +28,7 @@ SCHEMA = (
         deadline TEXT,
         priority INTEGER NOT NULL DEFAULT 0,
         label TEXT,
+        time_spent INTEGER NOT NULL DEFAULT 0,
         completed_at INTEGER,
         created_at INTEGER DEFAULT (CAST(strftime('%s','now') AS INTEGER)),
         updated_at INTEGER DEFAULT (CAST(strftime('%s','now') AS INTEGER)),
@@ -40,8 +41,8 @@ SCHEMA = (
 )
 
 
-def backup(path: Path) -> Path:
-    fd, name = mkstemp(prefix=path.name + ".pre-v2-", suffix=".bak", dir=path.parent)
+def backup(path: Path, tag: str = "pre-v2") -> Path:
+    fd, name = mkstemp(prefix=f"{path.name}.{tag}-", suffix=".bak", dir=path.parent)
     os.close(fd)
     # Use a separate reader while the caller holds the reserved write lock.
     with closing(sqlite3.connect(path)) as src, closing(sqlite3.connect(name)) as dst:
@@ -73,8 +74,8 @@ def import_list(db, name, rows, sequence, selected):
             done = int(datetime.fromisoformat(legacy_date(done)).timestamp())
         db.execute(
             """INSERT INTO tasks(list_id,id,title,parent_id,description,status,
-            deadline,priority,label,completed_at,created_at,updated_at)
-            VALUES(?,?,?,?,?,?,?,?,?,?,NULL,NULL)""",
+            deadline,priority,label,time_spent,completed_at,created_at,updated_at)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?,NULL,NULL)""",
             (
                 list_id,
                 row["id"],
@@ -87,6 +88,7 @@ def import_list(db, name, rows, sequence, selected):
                 legacy_date(row["deadline"]),
                 row["priority"] or 0,
                 None if row["label"] == "None" else row["label"],
+                row["time_spent"] or 0,
                 done,
             ),
         )
@@ -106,11 +108,9 @@ def import_list(db, name, rows, sequence, selected):
 def read_tasks(db, name, identifier, columns):
     """Project older task schemas onto the fields used by import_list."""
     required = {"id", "title", "parent_id", "status", "deadline", "priority"}
-    optional = {"description", "label", "completed"}
+    optional = {"description", "label", "completed", "time_spent"}
     # Both spellings were used in 0.0.8. Counts are derived from parent_id in v2.
-    # PyPI 1.1.0 added time_spent to each list. Like session history, it
-    # remains in the verified pre-upgrade backup only.
-    extra = columns - required - optional - {"subtask", "subtasks", "time_spent"}
+    extra = columns - required - optional - {"subtask", "subtasks"}
     missing = required - columns
     if missing or extra:
         details = []
@@ -128,9 +128,22 @@ def read_tasks(db, name, identifier, columns):
     return db.execute(f"SELECT {', '.join(fields)} FROM {identifier}").fetchall()
 
 
+def has_time_column(db: sqlite3.Connection) -> bool:
+    sql = "SELECT 1 FROM pragma_table_info('tasks') WHERE name='time_spent'"
+    return db.execute(sql).fetchone() is not None
+
+
 def upgrade(db: sqlite3.Connection, path: Path, current: str) -> Path | None:
     version = db.execute("PRAGMA user_version").fetchone()[0]
     if version == SCHEMA_VERSION:
+        # Development builds already used version 1 before the minutes field
+        # was restored. Never re-import their task lists or guess a backup.
+        if not has_time_column(db):
+            saved = backup(path, "pre-time")
+            db.execute(
+                "ALTER TABLE tasks ADD COLUMN time_spent INTEGER NOT NULL DEFAULT 0"
+            )
+            return saved
         return None
     if version != 0:
         raise ValueError(f"Unsupported database version {version}.")

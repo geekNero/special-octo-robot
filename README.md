@@ -21,9 +21,9 @@ the database also upgrades it automatically.
   kept. The selected list now lives in the database. Old integration settings
   are removed from the JSON configuration.
 - Session tracking, activity history and Jira sync are removed from the live
-  application. The backup retains old activity data, including the per-task
-  `time_spent` column from 1.1.0. Protect it and
-  remove it when you are satisfied with the upgrade. Devcord no longer accesses
+  application. Per-task minutes from 1.1.0 are kept independently of session
+  history. Protect the backup because it still contains the old activity data.
+  Devcord no longer accesses
   the OS keyring. Any existing API token there must be removed separately.
 - Unexpected tables, invalid references or unsupported database versions stop
   the upgrade. The database transaction rolls back. Keep the backup if this happens.
@@ -32,6 +32,32 @@ the database also upgrades it automatically.
   Restore a personal copy of the old config if you need integration settings.
   Changes after the upgrade are absent from the backup. Never use 1.x against
   the upgraded database.
+
+### Recover minutes from an earlier development build
+
+Skip this section if you are upgrading directly from 1.x with the fixed code.
+Earlier builds on this branch omitted `time_spent` when importing 1.1.0 tasks.
+Updating the code alone cannot reconstruct those totals. Before starting
+Polybar again, close Devcord and find the original backup.
+
+```sh
+ls -lt ~/.devcord/data.db.pre-v2-*.bak
+```
+
+From the updated checkout, use the backup created by the successful 1.x upgrade.
+Replace `EXAMPLE` with its actual suffix. Never copy the old database over the live one.
+
+```sh
+python -m app.recovery "$HOME/.devcord/data.db.pre-v2-EXAMPLE.bak"
+devcord list --subtasks
+```
+
+The helper opens the source read-only and makes a separate snapshot of your
+current database before writing. It matches imported tasks by original list
+name and task ID, even if a task title changed. It copies only nonzero minute
+totals into tasks with zero minutes and reports skipped rows. It leaves new
+tasks and existing nonzero totals alone. Check skipped rows manually if you
+renamed lists or logged time since upgrading. Keep both backups until verified.
 
 ## Quick start
 
@@ -81,6 +107,24 @@ Use `-p 0` to clear a priority, or choose 1 through 5. See `devcord legend`.
   and `-c` (completed). Date filters use the completion date for completed
   tasks and the deadline for open tasks.
 - Use `-st` to include subtasks or `devcord task -st` to pick a task and view its subtree.
+
+### Time spent
+
+Use **Add time spent** in `devcord edit` or run `devcord task -tm 5` and pick
+a task. Minutes accumulate. Use a negative number to correct an entry.
+No background session tracker runs. The human-readable list shows minutes
+without task IDs.
+
+Polybar and agents can use the same commands as in 1.1.0, without a picker.
+
+```sh
+devcord tasks -l -i -st -tb Lab -o json
+devcord task -tb Lab -id 42 -tm 5
+```
+
+The JSON includes the list-local `id` and integer `time_spent` in minutes.
+The second command adds five minutes to task 42 in Lab. The equivalent long
+options are `--table Lab --task-id 42 --time 5`.
 
 ### Interactive use and scripting
 

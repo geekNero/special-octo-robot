@@ -6,7 +6,7 @@ from .database import list_id, write
 from .models import Status, Task
 
 FIELDS = """t.id, t.title, t.parent_id, t.description, t.status, t.deadline,
-    t.priority, t.label, (SELECT count(*) FROM tasks child
+    t.priority, t.label, t.time_spent, (SELECT count(*) FROM tasks child
     WHERE child.list_id=t.list_id AND child.parent_id=t.id) AS subtasks"""
 
 
@@ -128,6 +128,7 @@ def edit_task(
     deadline=None,
     priority=None,
     label=None,
+    minutes: int = 0,
     delete=False,
 ):
     with write(db):
@@ -150,13 +151,14 @@ def edit_task(
         db.execute(
             """UPDATE tasks SET title=coalesce(?,title),description=coalesce(?,description),
             deadline=coalesce(?,deadline),priority=coalesce(?,priority),label=coalesce(?,label),
-            updated_at=? WHERE list_id=? AND id=?""",
+            time_spent=time_spent+?, updated_at=? WHERE list_id=? AND id=?""",
             (
                 title,
                 description,
                 deadline.isoformat() if deadline else None,
                 priority,
                 label,
+                minutes,
                 now,
                 target,
                 task_id,
