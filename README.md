@@ -21,7 +21,8 @@ the database also upgrades it automatically.
   kept. The selected list now lives in the database. Old integration settings
   are removed from the JSON configuration.
 - Session tracking, activity history and Jira sync are removed from the live
-  application. The backup still contains old activity data. Protect it and
+  application. The backup retains old activity data, including the per-task
+  `time_spent` column from 1.1.0. Protect it and
   remove it when you are satisfied with the upgrade. Devcord no longer accesses
   the OS keyring. Any existing API token there must be removed separately.
 - Unexpected tables, invalid references or unsupported database versions stop

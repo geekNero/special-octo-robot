@@ -90,3 +90,92 @@ def test_rollback(run, statement):
         assert db.execute("SELECT count(*) FROM jira").fetchone() == (2,)
         assert db.execute("SELECT count(*) FROM sessions").fetchone() == (1,)
     assert config.read_bytes() == original
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        "",
+        ", completed DATE",
+        ", description TEXT, label TEXT, completed DATE, subtask INTEGER",
+        ", DESCRIPTION TEXT, Label TEXT, Completed DATE, Subtasks INTEGER",
+        ", description TEXT, label TEXT, completed DATE, subtask INTEGER, subtasks INTEGER",
+    ],
+)
+def test_older_lists_and_mixed_schemas(run, extra):
+    path, config = data_paths()
+    config.write_text(json.dumps({"current_table": "Lab"}))
+    with closing(sqlite3.connect(path)) as db, db:
+        db.executescript(f"""
+            CREATE TABLE Devcord (
+              ID INTEGER PRIMARY KEY, Title TEXT, parent_id INTEGER,
+              status TEXT, deadline DATE, priority INTEGER {extra}
+            );
+            INSERT INTO Devcord(id,title,parent_id,status,deadline,priority)
+              VALUES (1,'Release',NULL,'Pending','2024-08-31',3),
+                     (2,'Verify',1,'In Progress',NULL,1);
+            CREATE TABLE Lab (
+              id INTEGER PRIMARY KEY, title TEXT, parent_id INTEGER, description TEXT,
+              status TEXT, deadline INTEGER, priority INTEGER, label TEXT,
+              completed INTEGER, subtasks INTEGER
+            );
+            INSERT INTO Lab VALUES (1,'Experiment',NULL,'details','Pending',0,4,'work',0,0);
+        """)
+        if "description" in extra.lower():
+            db.execute(
+                "UPDATE Devcord SET description='notes', label='test' WHERE id=1"
+            )
+    listing = run("lists").output
+    assert "Devcord" in listing and "-> Lab" in listing
+    assert json.loads(run("list", "--json").output)[0]["title"] == "Experiment"
+    items = json.loads(run("list", "--table", "Devcord", "-st", "--json").output)
+    rows = {r["id"]: r for r in items}
+    assert rows[1]["deadline"] == "31-08-2024"
+    assert rows[1]["subtasks"] == 1
+    assert rows[2]["parent_id"] == 1
+    if "description" in extra.lower():
+        assert rows[1]["description"] == "notes" and rows[1]["label"] == "test"
+    else:
+        assert rows[1]["description"] is None and rows[1]["label"] is None
+
+
+def test_unknown_columns_are_reported_without_exposing_records(run):
+    path, config = legacy_database()
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("ALTER TABLE tasks ADD COLUMN custom TEXT")
+        db.execute("UPDATE tasks SET custom='private content'")
+    result = run("lists", code=1)
+    assert "custom" in result.output and "private content" not in result.output
+    assert not list(path.parent.glob("*.bak"))
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute("SELECT custom FROM tasks").fetchone()[0] == "private content"
+
+
+def test_published_1_1_0_time_spent_is_retained_only_in_backup(run):
+    path, config = legacy_database()
+    config.write_text(json.dumps({"current_table": "Lab", "version": "1.1.0"}))
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("ALTER TABLE tasks RENAME TO Devcord")
+        db.execute("ALTER TABLE jira RENAME TO Lab")
+        db.execute("DROP TABLE task_lists")
+        for name in ("Devcord", "Lab"):
+            db.execute(f"ALTER TABLE {name} ADD COLUMN time_spent INTEGER DEFAULT 0")
+            db.execute(f"UPDATE {name} SET time_spent=600 WHERE id=1")
+
+    output = run("lists").output
+    assert "-> Lab" in output and "Devcord" in output
+    assert json.loads(run("list", "--json").output)[0]["title"] == "jira"
+    assert (
+        json.loads(run("list", "--json", "--table", "Devcord").output)[0]["title"]
+        == "tasks"
+    )
+    with closing(sqlite3.connect(path)) as db:
+        assert "time_spent" not in {
+            row[1] for row in db.execute("PRAGMA table_info(tasks)")
+        }
+    (backup,) = path.parent.glob("*.bak")
+    with closing(sqlite3.connect(backup)) as db:
+        assert db.execute("SELECT time_spent FROM Devcord WHERE id=1").fetchone() == (
+            600,
+        )
+        assert db.execute("SELECT time_spent FROM Lab WHERE id=1").fetchone() == (600,)

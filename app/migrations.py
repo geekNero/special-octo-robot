@@ -103,6 +103,31 @@ def import_list(db, name, rows, sequence, selected):
         )
 
 
+def read_tasks(db, name, identifier, columns):
+    """Project older task schemas onto the fields used by import_list."""
+    required = {"id", "title", "parent_id", "status", "deadline", "priority"}
+    optional = {"description", "label", "completed"}
+    # Both spellings were used in 0.0.8. Counts are derived from parent_id in v2.
+    # PyPI 1.1.0 added time_spent to each list. Like session history, it
+    # remains in the verified pre-upgrade backup only.
+    extra = columns - required - optional - {"subtask", "subtasks", "time_spent"}
+    missing = required - columns
+    if missing or extra:
+        details = []
+        if missing:
+            details.append("missing columns: " + ", ".join(sorted(missing)))
+        if extra:
+            details.append("unexpected columns: " + ", ".join(sorted(extra)))
+        raise ValueError(
+            f"Unrecognized table {name} ({'; '.join(details)}). Upgrade cancelled."
+        )
+    fields = [
+        key if key in columns else f"NULL AS {key}"
+        for key in sorted(required | optional)
+    ]
+    return db.execute(f"SELECT {', '.join(fields)} FROM {identifier}").fetchall()
+
+
 def upgrade(db: sqlite3.Connection, path: Path, current: str) -> Path | None:
     version = db.execute("PRAGMA user_version").fetchone()[0]
     if version == SCHEMA_VERSION:
@@ -115,7 +140,6 @@ def upgrade(db: sqlite3.Connection, path: Path, current: str) -> Path | None:
             "SELECT name FROM sqlite_master WHERE type='table' AND name NOT GLOB 'sqlite_*'"
         )
     ]
-    saved = backup(path) if tables else None
     sequences = {}
     if db.execute(
         "SELECT 1 FROM sqlite_master WHERE name='sqlite_sequence'"
@@ -125,8 +149,8 @@ def upgrade(db: sqlite3.Connection, path: Path, current: str) -> Path | None:
     # Read before dropping any table. Legacy list names can collide with new schema names.
     for name in tables:
         identifier = '"' + name.replace('"', '""') + '"'
-        cursor = db.execute(f"SELECT * FROM {identifier}")
-        columns = {c[0] for c in cursor.description}
+        cursor = db.execute(f"SELECT * FROM {identifier} LIMIT 0")
+        columns = {c[0].lower() for c in cursor.description}
         if (
             name == "sessions"
             and {
@@ -144,20 +168,9 @@ def upgrade(db: sqlite3.Connection, path: Path, current: str) -> Path | None:
             and {"id", "session_id", "application_name", "duration"} == columns
         ):
             continue
-        required = {
-            "id",
-            "title",
-            "parent_id",
-            "description",
-            "status",
-            "deadline",
-            "priority",
-            "label",
-            "completed",
-        }
-        if not required <= columns or columns - required - {"subtasks"}:
-            raise ValueError(f"Unrecognized table {name}. Upgrade cancelled.")
-        lists[name] = cursor.fetchall()
+        lists[name] = read_tasks(db, name, identifier, columns)
+    # An incompatible schema should not generate another backup on every retry.
+    saved = backup(path) if tables else None
     for name in sorted(tables, key=lambda n: n != "session_data"):
         db.execute('DROP TABLE "' + name.replace('"', '""') + '"')
     for statement in SCHEMA:
