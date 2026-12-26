@@ -54,25 +54,39 @@ def get_table(tasks, plain=False):
     return table
 
 
-def print_tasks(tasks, file, table, tree=False):
+def print_tasks(tasks, file, table, tree=False, root_id=None):
     console = Console(file=file)
     if not tree:
         console.print(get_table(tasks, plain=file is not None))
         return
-    root = Tree(Text(table, style="bold"))
+
+    # Build nodes before attaching children. Sorting can put a child first.
     nodes = {}
     for task in tasks:
-        label = Text(f"#{task['id']} {task['title']} ", style="bold")
-        label.append(
-            task["status"], style=console_helper.get_status_color(task["status"])
+        label = Text.assemble(
+            (f" {task['title']}\n", "italic bold"),
+            ("Priority: ", "dim"),
+            (
+                f"{task['priority']} ",
+                console_helper.get_priority_color(task["priority"]),
+            ),
+            (f"| {task['deadline']} | ", "dim"),
+            (
+                f"{task['status']} ",
+                console_helper.get_status_color(task["status"]) + " dim",
+            ),
+            (f"| {task['label']}\n", "dim"),
         )
-        label.append(
-            f" | {task['deadline']} | {task['label']} | priority {task['priority']}",
-            style="dim",
-        )
-        nodes[task["id"]] = Tree(label)
+        nodes[task["id"]] = Tree(label, guide_style="yellow")
+
+    root = (
+        nodes[root_id]
+        if root_id is not None
+        else Tree(Text(f"\n{table}\n", style="bold"), guide_style="bold blue")
+    )
     for task in tasks:
-        nodes.get(task["parent_id"], root).children.append(nodes[task["id"]])
+        if task["id"] != root_id:
+            nodes.get(task["parent_id"], root).children.append(nodes[task["id"]])
     console.print(root)
 
 

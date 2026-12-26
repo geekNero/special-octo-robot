@@ -1,46 +1,62 @@
-"""Interactive task selection, loaded only for commands without an explicit ID."""
+"""Searchable terminal menus for tasks and edit actions."""
 
 import os
 import sys
 from collections import defaultdict
+from collections.abc import Sequence
+from dataclasses import dataclass
 
 import click
 
 from .models import Task
 
 
-def choose(tasks: list[Task], table: str) -> int:
+@dataclass(frozen=True)
+class MenuItem:
+    id: int
+    title: str
+    parent_id: int | None = None
+
+
+def choose_action(actions: dict[str, str]) -> str:
+    items = [MenuItem(i, title) for i, title in enumerate(actions.values())]
+    index = choose(items, "Edit action")
+    return list(actions)[index]
+
+
+def choose(tasks: Sequence[Task | MenuItem], table: str) -> int:
     if not tasks:
         raise click.ClickException("Task does not exist.")
     if not sys.stdin.isatty():
         raise click.ClickException(
-            "Specify --task-id or --parent-id outside a terminal."
+            "Interactive selection requires a terminal. In scripts, supply the action and task ID."
         )
+    os.environ.setdefault("ESCDELAY", "25")
     try:
         import curses
-    except ImportError:
-        for task in tasks:
-            click.echo(f"{task.id}: {task.title}")
-        return int(
-            click.prompt("Task ID", type=click.Choice([str(t.id) for t in tasks]))
-        )
+    except ImportError as exc:
+        raise click.ClickException(
+            "The interactive picker requires Python curses support."
+        ) from exc
 
-    os.environ.setdefault("ESCDELAY", "25")
     try:
         selected = curses.wrapper(menu, tasks, table)
     except curses.error as exc:
         raise click.ClickException(
-            "Cannot open the task picker. Use --task-id or --parent-id."
+            "Cannot open the interactive picker in this terminal."
         ) from exc
     if selected is None:
         raise click.exceptions.Exit()
     return selected
 
 
-def menu(screen, tasks: list[Task], table: str) -> int | None:
+def menu(screen, tasks: Sequence[Task | MenuItem], table: str) -> int | None:
     import curses
 
-    curses.curs_set(0)
+    try:
+        curses.curs_set(0)
+    except curses.error:
+        pass  # Some terminals cannot hide the cursor.
     screen.keypad(True)
     ids = {t.id for t in tasks}
     children = defaultdict(list)
@@ -53,23 +69,30 @@ def menu(screen, tasks: list[Task], table: str) -> int | None:
     while True:
         screen.clear()
         height, width = screen.getmaxyx()
-        if height < 6 or width < 12:
-            raise click.ClickException("Enlarge the terminal or use --task-id.")
+        if height < 7 or width < 12:
+            raise click.ClickException("Enlarge the terminal to open the task picker.")
         options = children[parent.id if parent else None]
         item = options[selected]
-        screen.addnstr(0, 0, parent.title if parent else table, width - 1)
-        screen.addnstr(1, 0, "Arrows: navigate  Enter: choose  Esc: cancel", width - 1)
-        screen.addnstr(2, 0, f"Search: {search}", width - 1)
-        page = height - 4
+        title = parent.title if parent else table
+        if len(title) > 30:
+            title = title[:30] + "..."
+        screen.addnstr(1, 1, f"{title}:", width - 2)
+        if stack:
+            screen.addnstr(2, 2, "<<-- prev", width - 3)
+        if item.id in children and width > 17:
+            screen.addnstr(2, 16, "next -->>", width - 17)
+        screen.addnstr(3, 1, f"Search: {search}", width - 2, curses.A_BOLD)
+        page = height - 6
         first = selected // page * page
         for index in range(first, min(len(options), first + page)):
-            task = options[index]
-            marker = "> " if task.id in children else "  "
+            title = options[index].title
+            if len(title) > width - 3:
+                title = title[: width - 6] + "..."
             screen.addnstr(
-                3 + index - first,
-                0,
-                f"{marker}{task.id}  {task.title}",
-                width - 1,
+                5 + index - first,
+                2,
+                title,
+                width - 3,
                 curses.A_REVERSE if index == selected else 0,
             )
         key = screen.getch()

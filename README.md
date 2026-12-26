@@ -38,17 +38,18 @@ the database also upgrades it automatically.
 ```sh
 devcord add "Prepare release" --today -p 4 --label work
 devcord list
-devcord add "Run tests" --parent-id 1
+devcord add "Run tests" --subtask
 devcord list --subtasks
-devcord start 1
-devcord edit 1 --deadline +2
-devcord done 1
+devcord edit
+devcord start
+devcord edit --deadline +2
+devcord done
 devcord list --completed --json
 ```
 
-IDs are local to the selected list. Substitute IDs from your own listing.
+Run `devcord edit` to choose an action first, then choose a task by title.
 `start` marks a task in progress. Completing or deleting a task also affects
-all its descendants. To reopen a task, use `devcord edit 1 --pending`.
+all its descendants. To reopen a task, choose **Reopen completed task** in the edit menu.
 
 ## Command reference
 
@@ -57,10 +58,10 @@ all its descendants. To reopen a task, use `devcord edit 1 --pending`.
 | Add | `devcord add "Read"` | `devcord tasks -a "Read"` |
 | Show open tasks | `devcord list` | `devcord tasks -l` |
 | Filter by date | `devcord today`, `devcord week` | `devcord tasks -l -t`, `devcord tasks -l -w` |
-| Start | `devcord start 1` | `devcord task -id 1 -i` |
-| Complete | `devcord done 1` | `devcord task -id 1 -c` |
-| Delete | `devcord delete 1` | `devcord task -id 1 -dl` |
-| Rename | `devcord edit 1 -n "Write"` | `devcord task -id 1 -n "Write"` |
+| Start | `devcord start` | `devcord task -i` |
+| Complete | `devcord done` | `devcord task -c` |
+| Delete | `devcord delete` | `devcord task -dl` |
+| Rename | `devcord edit -n "Write"` | `devcord task -n "Write"` |
 | Show lists | `devcord lists` | `devcord tables -l` |
 | Create list | `devcord lists create work` | `devcord tables -a work` |
 | Select list | `devcord lists use work` | `devcord tables -sl work` |
@@ -79,14 +80,22 @@ Use `-p 0` to clear a priority, or choose 1 through 5. See `devcord legend`.
 - Filter by `-lb LABEL`, `-p PRIORITY`, `-i` (in progress), `-pd` (pending)
   and `-c` (completed). Date filters use the completion date for completed
   tasks and the deadline for open tasks.
-- Use `-st` to include subtasks or `devcord task -id 1 -st` for one subtree.
+- Use `-st` to include subtasks or `devcord task -st` to pick a task and view its subtree.
 
 ### Interactive use and scripting
 
-Omit `--task-id` from `devcord task` to select interactively. On terminals with
-curses, move with the arrow keys, type to search, press Enter to select or Esc
-to cancel. Use `-ar` to pick from completed tasks. `devcord tasks -a "Child" -st`
-opens the parent picker. Use `--parent-id` in scripts.
+Run `devcord edit` to pick an action and then a task. For changes such as
+renaming or setting a deadline, enter the new value after selecting the task.
+Supplying an action directly, as in `devcord edit -p 3` or `devcord task -d`,
+opens the task picker immediately. Use `-ar` to pick from completed tasks.
+
+- Move up and down with the arrow keys or type to search by title.
+- Press Right to open subtasks and Left to return to the parent list.
+- Press Enter to select or Esc to cancel either menu.
+- Use `devcord add "Child" -st` to pick a parent interactively.
+
+For scripts, pass a list-local ID to skip the picker, for example
+`devcord edit 1 -p 3`, `devcord task -id 1 -c` or `devcord add "Child" --parent-id 1`.
 
 Use `devcord list --json` or `devcord tasks -l -o json` for a flat array with
 parent IDs, nulls for missing values and dates in DD-MM-YYYY format. Empty lists

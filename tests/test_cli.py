@@ -121,3 +121,82 @@ def test_reopening_and_relative_dates(run):
     run("edit", "1", "--pending", "--date", "+1")
     assert json.loads(run("today", "--json").output) == []
     assert len(json.loads(run("list", "--date", "+1", "--json").output)) == 1
+
+
+def test_edit_menu_order_and_values(run, monkeypatch):
+    run("add", "First")
+    run("add", "Second")
+    menus = []
+
+    def pick(items, title):
+        menus.append(title)
+        if title == "Edit action":
+            return next(i.id for i in items if i.title == "Set priority")
+        return next(i.id for i in items if i.title == "Second")
+
+    monkeypatch.setattr("app.helper.choose", pick)
+    run("edit", input="4\n")
+    assert menus == ["Edit action", "tasks"]
+    items = json.loads(run("list", "--json").output)
+    assert {t["title"]: t["priority"] for t in items} == {"First": 0, "Second": 4}
+    menus.clear()
+    run("edit", "--priority", "0")
+    run("task", "-n", "Renamed")
+    assert menus == ["tasks", "tasks"]
+    assert json.loads(run("list", "--json").output)[1]["title"] == "Renamed"
+
+
+@pytest.mark.parametrize("command", ["start", "done", "delete"])
+def test_short_actions_pick_by_title(run, monkeypatch, command):
+    run("add", "Primary")
+    run("add", "Other")
+    monkeypatch.setattr("app.helper.choose", lambda items, title: items[1].id)
+    run(command)
+    items = json.loads(run("list", "--json").output)
+    assert any(t["title"] == "Primary" and t["status"] == "Pending" for t in items)
+    if command == "start":
+        assert items[0]["title"] == "Other" and items[0]["status"] == "In Progress"
+    else:
+        assert len(items) == 1
+
+
+@pytest.mark.parametrize("cancel_at", ["Edit action", "tasks"])
+def test_edit_cancel_does_not_modify_data(run, monkeypatch, cancel_at):
+    import click
+
+    run("add", "Keep")
+
+    def pick(items, title):
+        if title == cancel_at:
+            raise click.exceptions.Exit()
+        return next(i.id for i in items if i.title == "Mark completed")
+
+    monkeypatch.setattr("app.helper.choose", pick)
+    run("edit")
+    assert json.loads(run("list", "--json").output)[0]["title"] == "Keep"
+
+
+def test_subtask_tree_layout(run):
+    run("add", "Parent")
+    run("add", "Child", "--parent-id", "1", "--priority", "5", "--label", "work")
+    run("add", "Leaf", "--parent-id", "2")
+    full = run("list", "--subtasks").output
+    assert full == run("tasks", "-l", "-st").output
+    assert (
+        full.index("tasks")
+        < full.index("Parent")
+        < full.index("Child")
+        < full.index("Leaf")
+    )
+    assert "Priority: 5 | None | Pending | work" in full
+    assert "#" not in full
+    lines = full.splitlines()
+    assert all(
+        "Priority:" in lines[i + 1]
+        for i, line in enumerate(lines)
+        if line.endswith(("Parent", "Child", "Leaf"))
+    )
+    subtree = run("task", "-id", "2", "-st").output
+    assert subtree.strip().startswith("Child\nPriority: 5")
+    assert "Parent" not in subtree and "tasks" not in subtree
+    assert "Leaf" in subtree

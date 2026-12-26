@@ -83,7 +83,7 @@ def statuses(inprogress, completed, pending):
     ]
 
 
-def output_tasks(tasks, table, output, path, tree):
+def output_tasks(tasks, table, output, path, tree, root_id=None):
     if path is not None and path.name != "-":
         destination = Path(path.name).resolve()
         directory = data_paths()[0].parent.resolve()
@@ -110,7 +110,7 @@ def output_tasks(tasks, table, output, path, tree):
         for key in ("deadline", "label", "description"):
             if item[key] is None:
                 item[key] = "None"
-    if output == "text":
+    if output == "text" and not tree:
         for item in records:
             click.echo(
                 f"{item['id']}) Title: {item['title']}\n- Description: {item['description']}\n- Deadline: {item['deadline']}",
@@ -119,7 +119,7 @@ def output_tasks(tasks, table, output, path, tree):
         return
     from app.console import print_tasks
 
-    print_tasks(records, path, table, tree)
+    print_tasks(records, path, table, tree, root_id)
 
 
 def task_options(func):
@@ -240,7 +240,7 @@ def task(
     completed,
     pending,
 ):
-    """Edit a task by ID or pick one interactively."""
+    """Pick a task to edit, or pass --task-id to skip the picker."""
     dates = filters(today, week, when)
     states = statuses(inprogress, completed, pending)
     editing = bool(
@@ -258,7 +258,7 @@ def task(
         items = application.list_tasks(db, table, root=task_id)
         if not items:
             raise ValueError("Task does not exist.")
-        output_tasks(items, table, None, None, True)
+        output_tasks(items, table, None, None, True, root_id=task_id)
         return
     description = None
     if desc:
@@ -361,19 +361,67 @@ for command in ("list", "today", "week"):
     listing_command(command)
 
 
+def edit_menu(db, table, task_id, archive):
+    from app.helper import choose_action
+
+    actions = {
+        "name": "Rename",
+        "desc": "Edit description",
+        "priority": "Set priority",
+        "label": "Set label",
+        "when": "Set deadline",
+        "inprogress": "Mark in progress",
+        "completed": "Mark completed",
+        "pending": "Mark pending",
+        "subtasks": "View subtasks",
+        "delete": "Delete",
+    }
+    if task_id is None and not archive:
+        actions["reopen"] = "Reopen completed task"
+    action = choose_action(actions)
+    if task_id is None:
+        task_id = choose(db, table, archive or action == "reopen")
+    current = application.get_task(db, database.list_id(db, table), task_id)
+    if action == "reopen":
+        action = "pending"
+    value = True
+    if action == "name":
+        value = click.prompt("New title", default=current.title)
+    elif action == "priority":
+        value = click.prompt(
+            "Priority (0–5)", type=click.IntRange(0, 5), default=current.priority
+        )
+    elif action == "label":
+        value = click.prompt("Label", default=current.label or "")
+    elif action == "when":
+        value = click.prompt("Deadline (DD/MM/YYYY or +days)")
+    elif action == "delete":
+        if not click.confirm(f'Delete "{current.title}" and its subtasks?'):
+            raise click.exceptions.Exit()
+    return task_id, {action: value}
+
+
 @cli.command()
-@click.argument("task_id", type=int)
+@click.argument("task_id", type=int, required=False)
 @click.option("-n", "--name")
+@click.option("-ar", "--archive", is_flag=True, help="Pick from completed tasks.")
 @task_options
 @click.pass_context
-def edit(ctx, **options):
-    """Edit a task by ID."""
-    ctx.invoke(task, **options)
+def edit(ctx, task_id, table, archive, **options):
+    """Choose an edit action, then a task. Explicit options skip the action menu."""
+    if not any(
+        ctx.get_parameter_source(key) == click.core.ParameterSource.COMMANDLINE
+        for key in options
+    ):
+        db = connection()
+        table = selected(db, table)
+        task_id, options = edit_menu(db, table, task_id, archive)
+    ctx.invoke(task, task_id=task_id, table=table, archive=archive, **options)
 
 
 def action_command(command, flag):
-    @cli.command(name=command, help=f"Apply --{flag} to a task by ID.")
-    @click.argument("task_id", type=int)
+    @cli.command(name=command, help=f"Pick a task to {command}, or supply its ID.")
+    @click.argument("task_id", type=int, required=False)
     @click.option("-tb", "--table")
     @click.pass_context
     def apply(ctx, task_id, table):
