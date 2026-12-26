@@ -1,38 +1,32 @@
 import json
-import sys
-
-from .__version__ import VERSION
-
-
-def check_unicode_support():
-    return sys.stdout.encoding.lower() in ("utf-8", "utf-16", "utf-32")
+import os
+from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 
-def initialize_config(
-    path,
-    theme="light",
-    version=VERSION,
-    current_table="tasks",
-    jira={},
-    session_data={},
-    **kwargs,
-):
-    with open(path, "w+") as file:
-        config = {
-            "theme": theme,
-            "version": version,
-            "current_table": current_table,
-            "jira": jira,
-            "session_data": session_data,
-        }
-        json.dump(config, file, indent=4)
+def data_paths() -> tuple[Path, Path]:
+    directory = Path.home() / ".devcord"
+    directory.mkdir(mode=0o700, exist_ok=True)
+    if os.environ.get("DEBUG") == "True":
+        return directory / "test.db", directory / "test_config.json"
+    return directory / "data.db", directory / "config.json"
+
+
+def read_legacy(path: Path) -> dict:
+    if not path.exists():
+        return {}
+    config = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(config, dict):
+        raise ValueError(f"Invalid configuration in {path}")
     return config
 
 
-def update_config(path, config):
-    initialize_config(path, **config)
-
-
-def get_config(path):
-    with open(path, "r") as file:
-        return json.load(file)
+def retire_legacy(path: Path, config: dict) -> None:
+    # Selection now lives in SQLite. Keep unrelated preferences intact.
+    retired = {"session_data", "jira", "current_table", "version"}
+    if retired.isdisjoint(config):
+        return
+    remaining = {k: v for k, v in config.items() if k not in retired}
+    with NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, delete=False) as f:
+        json.dump(remaining, f, indent=2)
+    os.replace(f.name, path)

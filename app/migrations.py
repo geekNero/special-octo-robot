@@ -1,34 +1,174 @@
+"""Upgrade the one-table-per-list database in a single SQLite transaction."""
+
+import os
 import sqlite3
+from contextlib import closing
+from datetime import date, datetime
+from pathlib import Path
+from tempfile import mkstemp
 
-from packaging.version import Version
+from .dates import parse_date
 
-from .constants import db_path
-from app.__version__ import VERSION
-from app.config import update_config
-from app.constants import config_path
-from app.db_upgrade import upgrades
+SCHEMA_VERSION = 1
+SCHEMA = (
+    """CREATE TABLE task_lists (
+        id INTEGER PRIMARY KEY,
+        name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        selected INTEGER NOT NULL DEFAULT 0 CHECK(selected IN (0,1)),
+        next_id INTEGER NOT NULL DEFAULT 1
+    )""",
+    "CREATE UNIQUE INDEX current_list ON task_lists(selected) WHERE selected=1",
+    """CREATE TABLE tasks (
+        list_id INTEGER NOT NULL REFERENCES task_lists(id) ON DELETE CASCADE,
+        id INTEGER NOT NULL,
+        title TEXT NOT NULL,
+        parent_id INTEGER,
+        description TEXT,
+        status TEXT NOT NULL CHECK(status IN ('Pending','In Progress','Completed')),
+        deadline TEXT,
+        priority INTEGER NOT NULL DEFAULT 0,
+        label TEXT,
+        completed_at INTEGER,
+        created_at INTEGER DEFAULT (CAST(strftime('%s','now') AS INTEGER)),
+        updated_at INTEGER DEFAULT (CAST(strftime('%s','now') AS INTEGER)),
+        PRIMARY KEY(list_id,id),
+        FOREIGN KEY(list_id,parent_id) REFERENCES tasks(list_id,id)
+            ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED
+    )""",
+    "CREATE INDEX children ON tasks(list_id,parent_id,title)",
+    "CREATE INDEX by_status ON tasks(list_id,status,deadline)",
+)
 
 
-migration_list = [
-    ("0.5.1", "", upgrades.upgrade_0_5_1),
-    ("0.6.3", "", upgrades.upgrade_0_6_3),
-    ("1.0.0", "", upgrades.upgrade_1_0_0),
-]
+def backup(path: Path) -> Path:
+    fd, name = mkstemp(prefix=path.name + ".pre-v2-", suffix=".bak", dir=path.parent)
+    os.close(fd)
+    # Use a separate reader while the caller holds the reserved write lock.
+    with closing(sqlite3.connect(path)) as src, closing(sqlite3.connect(name)) as dst:
+        src.backup(dst)
+        if dst.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+            raise ValueError("Backup verification failed.")
+    return Path(name)
 
 
-def run_migrations(previous_version):
-    conn = sqlite3.connect(db_path)
-    cur = conn.cursor()
-    previous_version = Version(previous_version)
-    for migration in migration_list:
-        if Version(migration[0]) > previous_version:
-            migration[2](cur)
-    conn.commit()
-    conn.close()
+def legacy_date(value):
+    if value in (None, 0, "0", "", "None"):
+        return None
+    if isinstance(value, int):
+        return date.fromtimestamp(value).isoformat()
+    return parse_date(value, date.today()).isoformat()
 
 
-def update_version(config):
-    if config["version"] != VERSION:
-        run_migrations(previous_version=config["version"])
-        config["version"] = VERSION
-        update_config(config_path, config=config)
+def import_list(db, name, rows, sequence, selected):
+    next_id = max(sequence, max((r["id"] for r in rows), default=0)) + 1
+    list_id = db.execute(
+        "INSERT INTO task_lists(name,selected,next_id) VALUES(?,?,?)",
+        (name, selected, next_id),
+    ).lastrowid
+    for row in rows:
+        done = row["completed"] if row["status"] == "Completed" else None
+        if done in (0, "0", "None", ""):
+            done = None
+        if isinstance(done, str):
+            done = int(datetime.fromisoformat(legacy_date(done)).timestamp())
+        db.execute(
+            """INSERT INTO tasks(list_id,id,title,parent_id,description,status,
+            deadline,priority,label,completed_at,created_at,updated_at)
+            VALUES(?,?,?,?,?,?,?,?,?,?,NULL,NULL)""",
+            (
+                list_id,
+                row["id"],
+                row["title"],
+                None if row["parent_id"] == "NULL" else row["parent_id"],
+                None
+                if row["description"] in ("None", "No given description")
+                else row["description"],
+                row["status"],
+                legacy_date(row["deadline"]),
+                row["priority"] or 0,
+                None if row["label"] == "None" else row["label"],
+                done,
+            ),
+        )
+    reachable = db.execute(
+        """WITH RECURSIVE tree(id) AS (
+        SELECT id FROM tasks WHERE list_id=? AND parent_id IS NULL
+        UNION ALL SELECT t.id FROM tasks t JOIN tree ON t.parent_id=tree.id WHERE list_id=?
+    ) SELECT count(*) FROM tree""",
+        (list_id, list_id),
+    ).fetchone()[0]
+    if reachable != len(rows):
+        raise ValueError(
+            f"Broken parent relationships in list {name}. Upgrade cancelled."
+        )
+
+
+def upgrade(db: sqlite3.Connection, path: Path, current: str) -> Path | None:
+    version = db.execute("PRAGMA user_version").fetchone()[0]
+    if version == SCHEMA_VERSION:
+        return None
+    if version != 0:
+        raise ValueError(f"Unsupported database version {version}.")
+    tables = [
+        r[0]
+        for r in db.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT GLOB 'sqlite_*'"
+        )
+    ]
+    saved = backup(path) if tables else None
+    sequences = {}
+    if db.execute(
+        "SELECT 1 FROM sqlite_master WHERE name='sqlite_sequence'"
+    ).fetchone():
+        sequences = dict(db.execute("SELECT name,seq FROM sqlite_sequence"))
+    lists = {}
+    # Read before dropping any table. Legacy list names can collide with new schema names.
+    for name in tables:
+        identifier = '"' + name.replace('"', '""') + '"'
+        cursor = db.execute(f"SELECT * FROM {identifier}")
+        columns = {c[0] for c in cursor.description}
+        if (
+            name == "sessions"
+            and {
+                "session_id",
+                "task_id",
+                "table_name",
+                "start_datetime",
+                "end_datetime",
+            }
+            == columns
+        ):
+            continue
+        if (
+            name == "session_data"
+            and {"id", "session_id", "application_name", "duration"} == columns
+        ):
+            continue
+        required = {
+            "id",
+            "title",
+            "parent_id",
+            "description",
+            "status",
+            "deadline",
+            "priority",
+            "label",
+            "completed",
+        }
+        if not required <= columns or columns - required - {"subtasks"}:
+            raise ValueError(f"Unrecognized table {name}. Upgrade cancelled.")
+        lists[name] = cursor.fetchall()
+    for name in sorted(tables, key=lambda n: n != "session_data"):
+        db.execute('DROP TABLE "' + name.replace('"', '""') + '"')
+    for statement in SCHEMA:
+        db.execute(statement)
+    if not lists:
+        lists["tasks"] = []
+    if current not in lists:
+        current = "tasks" if "tasks" in lists else next(iter(lists))
+    for name, rows in lists.items():
+        import_list(db, name, rows, sequences.get(name, 0), name == current)
+    if db.execute("PRAGMA foreign_key_check").fetchone():
+        raise ValueError("Invalid task references. Upgrade cancelled.")
+    db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+    return saved

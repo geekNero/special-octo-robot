@@ -1,207 +1,99 @@
-import curses
+"""Interactive task selection, loaded only for commands without an explicit ID."""
+
 import os
+import sys
+from collections import defaultdict
 
-os.environ.setdefault("ESCDELAY", "25")
+import click
 
-from click import echo
-from click import style
-
-from app import application
-from app.console_helper import treeify
-from app.constants import CR_ENTER
-from app.constants import ESCAPE_KEY
-from app.constants import LF_ENTER
-from app.utility import display_error_message
-from app.utility import sanitize_table_name
+from .models import Task
 
 
-def check_table_exists(table_name: str) -> bool:
-    table_name, ok = sanitize_table_name(table_name)
-    if not ok:
-        display_error_message(
-            "Table name is not valid, please use only alphanumeric characters or underscores."
-            + "Maybe you are not a developer?",
+def choose(tasks: list[Task], table: str) -> int:
+    if not tasks:
+        raise click.ClickException("Task does not exist.")
+    if not sys.stdin.isatty():
+        raise click.ClickException(
+            "Specify --task-id or --parent-id outside a terminal."
         )
-    return table_name in application.list_tables(), table_name
+    try:
+        import curses
+    except ImportError:
+        for task in tasks:
+            click.echo(f"{task.id}: {task.title}")
+        return int(
+            click.prompt("Task ID", type=click.Choice([str(t.id) for t in tasks]))
+        )
+
+    os.environ.setdefault("ESCDELAY", "25")
+    try:
+        selected = curses.wrapper(menu, tasks, table)
+    except curses.error as exc:
+        raise click.ClickException(
+            "Cannot open the task picker. Use --task-id or --parent-id."
+        ) from exc
+    if selected is None:
+        raise click.exceptions.Exit()
+    return selected
 
 
-def lister(table, completed=False):
-    tasks = application.list_tasks(table, subtasks=True, completed=completed)
+def menu(screen, tasks: list[Task], table: str) -> int | None:
+    import curses
 
-    if len(tasks) == 0:
-        return None
-
-    tree = treeify(tasks)
-
-    def get_tasks(task_id):
-        if task_id == None:
-            return {}, []
-        if task_id == -1:
-            return {"title": table, "id": -1}, tree[-1]["children"]
-        return tree[task_id]["data"], tree[task_id]["children"]
-
-    return curses.wrapper(menu, -1, get_tasks)
-
-
-def session_lister(table, task_id=None):
-    sessions = application.list_sessions(table, task_id=task_id)
-    if len(sessions) == 0:
-        return None
-
-    def get_sessions(id: int = -1):
-        if id == -1:
-            return_list = []
-            for session in sessions:
-                task_name = session["task_name"]
-                if len(session["task_name"]) > 20:
-                    task_name = session["task_name"][:20] + "..."
-                return_list.append(
-                    {
-                        "data": {
-                            "id": session["session_id"],
-                            "title": f"{task_name} {session['start_datetime']} -> {session['end_datetime']}",
-                        },
-                        "children": [],
-                    },
-                )
-            return {"title": "Sessions", "id": -1}, return_list
-        else:
-            return {}, []
-
-    return curses.wrapper(menu, -1, get_sessions)
-
-
-def menu(stdscr, current: int, get_tasks) -> dict:
-    """
-    'current' is the id of the current task;
-    'get_tasks' is a function that takes an id and returns the task and its subtasks.
-    If id is None, it returns None, and empty list.
-    If id is -1, it returns root task and its subtasks.
-    """
     curses.curs_set(0)
-    stdscr.keypad(1)
+    screen.keypad(True)
+    ids = {t.id for t in tasks}
+    children = defaultdict(list)
+    for task in tasks:
+        # A status filter can exclude the parent of a visible task.
+        children[task.parent_id if task.parent_id in ids else None].append(task)
 
-    selected = 0
-    current_task, _ = get_tasks(current)  # get initial list of tasks
-    parent, options_left = get_tasks(
-        current_task.get("parent_id", None),
-    )  # for one page of tasks, parent is the same so get them once before hand
-
-    search_string = ""
-
+    stack = []
+    parent, selected, search = None, 0, ""
     while True:
-        stdscr.clear()
-        current_task, options = get_tasks(current)
-        title = current_task["title"]
-
-        height, width = stdscr.getmaxyx()
-        # Leave space for top/bottom margins
-        height -= 2
-        width -= 1
-
-        if len(title) > 30:
-            title = title[:30] + "..."
-
-        start_y = 1
-        start_x = 1
-        stdscr.addstr(start_y, start_x, f"{title}:")
-        stdscr.addstr(start_y + 2, start_x, f"Search: {search_string}", curses.A_BOLD)
-
-        if len(options_left) > 0:
-            stdscr.addstr(start_y + 1, start_x + 1, "<<-- prev")
-
-        if len(options) > 0:
-            _, options_right = get_tasks(options[selected]["data"]["id"])
-            if len(options_right) > 0:
-                stdscr.addstr(start_y + 1, start_x + 15, "next -->>")
-
-        delta_x = 2
-        delta_y = start_y + 4
-
-        max_page_size = height - delta_y + 1
-
-        idx = 0
-        page_size = min(max_page_size, len(options))
-        if len(options) > max_page_size:
-            idx = selected
-            page_size = min(max_page_size, len(options) - selected) + selected
-            delta_y -= selected
-
-        while idx < page_size:
-            option = options[idx]
-            title = option["data"]["title"]
-            if len(title) > width - 2:
-                title = title[: width - 5] + "..."
-
-            if idx == selected:
-                stdscr.addstr(
-                    idx + delta_y,
-                    delta_x,
-                    title,
-                    curses.A_REVERSE,
-                )
-            else:
-                stdscr.addstr(idx + delta_y, delta_x, title)
-            idx += 1
-
-        key = stdscr.getch()
-
+        screen.clear()
+        height, width = screen.getmaxyx()
+        if height < 6 or width < 12:
+            raise click.ClickException("Enlarge the terminal or use --task-id.")
+        options = children[parent.id if parent else None]
+        item = options[selected]
+        screen.addnstr(0, 0, parent.title if parent else table, width - 1)
+        screen.addnstr(1, 0, "Arrows: navigate  Enter: choose  Esc: cancel", width - 1)
+        screen.addnstr(2, 0, f"Search: {search}", width - 1)
+        page = height - 4
+        first = selected // page * page
+        for index in range(first, min(len(options), first + page)):
+            task = options[index]
+            marker = "> " if task.id in children else "  "
+            screen.addnstr(
+                3 + index - first,
+                0,
+                f"{marker}{task.id}  {task.title}",
+                width - 1,
+                curses.A_REVERSE if index == selected else 0,
+            )
+        key = screen.getch()
         if key == curses.KEY_UP:
             selected = (selected - 1) % len(options)
-
         elif key == curses.KEY_DOWN:
             selected = (selected + 1) % len(options)
-
-        elif key == curses.KEY_RIGHT and len(options_right) > 0:
-            current = options[selected]["data"]["id"]
-            options_left = options
-            parent = current_task
-            options = options_right
-            selected = 0
-            search_string = ""
-
-        elif key == curses.KEY_LEFT and len(options_left) > 0:
-            options = options_left
-            for idx, option in enumerate(options):
-                if option["data"]["id"] == current:
-                    selected = idx
-                    break
-            current = parent["id"]
-            parent, options_left = get_tasks(current_task.get("parent_id", None))
-            search_string = ""
-
-        elif key in [curses.KEY_ENTER, LF_ENTER, CR_ENTER] and len(options) > 0:
-            return options[selected]["data"]
-
-        elif key == ESCAPE_KEY:  # Escape key
-            return {}
-
-        elif key in [curses.KEY_BACKSPACE, 127, 8]:
-            search_string = search_string[:-1]
-            if len(search_string) >= 3:
-                search_lower = search_string.lower()
-                match = next(
+        elif key == curses.KEY_RIGHT and item.id in children:
+            stack.append((parent, selected, search))
+            parent, selected, search = item, 0, ""
+        elif key == curses.KEY_LEFT and stack:
+            parent, selected, search = stack.pop()
+        elif key in (curses.KEY_ENTER, 10, 13):
+            return item.id
+        elif key == 27:
+            return None
+        elif key in (curses.KEY_BACKSPACE, 127, 8) or 32 <= key <= 126:
+            search = search + chr(key) if 32 <= key <= 126 else search[:-1]
+            if search:
+                selected = next(
                     (
                         i
-                        for i, opt in enumerate(options)
-                        if search_lower in opt["data"]["title"].lower()
+                        for i, t in enumerate(options)
+                        if search.casefold() in t.title.casefold()
                     ),
-                    None,
+                    selected,
                 )
-                if match is not None:
-                    selected = match
-
-        elif 32 <= key <= 126:
-            search_string += chr(key)
-            if len(search_string) >= 3:
-                search_lower = search_string.lower()
-                match = next(
-                    (
-                        i
-                        for i, opt in enumerate(options)
-                        if search_lower in opt["data"]["title"].lower()
-                    ),
-                    None,
-                )
-                if match is not None:
-                    selected = match

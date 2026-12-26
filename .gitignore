@@ -8,3 +8,7 @@ test_commands/
 __pycache__/
 .idea
 .vscode
+
+.venv/
+.pytest_cache/
+.ruff_cache/

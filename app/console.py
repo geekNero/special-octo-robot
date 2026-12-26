@@ -1,10 +1,4 @@
-import json
-import os
-
-from click import echo
-from click import style
 from rich.console import Console
-from rich.panel import Panel
 from rich.style import Style
 from rich.table import Table
 from rich.text import Text
@@ -15,6 +9,7 @@ from . import console_helper
 
 def get_table(tasks, plain=False):
     table = Table(title="Tasks", highlight=True, leading=True)
+    table.add_column("ID", justify="right")
     table.add_column("Priority", justify="center", style="white")
     table.add_column("Task", justify="left", style="white")
     table.add_column("Status", justify="center", style="white")
@@ -41,128 +36,44 @@ def get_table(tasks, plain=False):
                 properties.append("|☰")
 
         table.add_row(
+            str(task["id"]),
             (
                 f"[{console_helper.get_priority_color(task['priority'])}]{task['priority']}"
                 if not plain
                 else f"[{text_style}]{task['priority']}"
             ),
-            f"[{text_style}]{task['title']}",
+            Text(task["title"]),
             f"[{console_helper.get_status_color(task['status'])}][italic]{task['status']}",
             task["deadline"],
-            f"[{bold_text_style if task['label'] != 'None' else none_style}]{task['label']}",
+            Text(
+                task["label"],
+                style=bold_text_style if task["label"] != "None" else none_style,
+            ),
             f"[{text_style}]{','.join(properties)}",
         )
     return table
 
 
-def print_tree(tasks, table_name="Tasks"):
-    # TODO use the moved out the logic of forming the tree and have to only print it here
-    def parse_subtask_string(task):
-        text = Text()
-        text.append(f" {task['title']}\n", style="italic bold")
-        text.append("Priority: ", style="dim")
-        text.append(
-            f"{task['priority']} ",
-            style=f"{console_helper.get_priority_color(task['priority'])}",
-        )
-        text.append(f"| {task['deadline']} | ", style="dim")
-        text.append(
-            f"{task['status']} ",
-            style=console_helper.get_status_color(task["status"]) + " dim",
-        )
-        text.append(f"| {task['label']}\n", style="dim")
-        # return f" [italic]{task['title']}\n[bold]Priority: [white]{task['priority']} | {task['deadline']}| {task['status']} | {task['label']}\n"
-        return text
-
-    root = Tree("\n" + table_name + "\n", style="bold")
-    root.guide_style = "bold blue"
-    existing_node = {}
-
+def print_tasks(tasks, file, table, tree=False):
+    console = Console(file=file)
+    if not tree:
+        console.print(get_table(tasks, plain=file is not None))
+        return
+    root = Tree(Text(table, style="bold"))
+    nodes = {}
     for task in tasks:
-        if task["parent_id"] in (None, -1):
-            if existing_node.get(task["id"], False):
-                existing_node[task["id"]].label = parse_subtask_string(task)
-            else:
-                existing_node[task["id"]] = Tree(parse_subtask_string(task))
-            if task["parent_id"] == -1:
-                root = existing_node[task["id"]]
-            else:
-                existing_node[task["id"]].guide_style = "yellow"
-                root.children.append(existing_node[task["id"]])
-        else:
-            if task["id"] in existing_node:
-                existing_node[task["id"]].label = parse_subtask_string(task)
-            else:
-                existing_node[task["id"]] = Tree(parse_subtask_string(task))
-
-            if task["parent_id"] not in existing_node:
-                parent_task = Tree("temp")  # temparary node for adding child
-                existing_node[task["parent_id"]] = parent_task
-
-            existing_node[task["id"]].guide_style = "yellow"
-            existing_node[task["parent_id"]].children.append(existing_node[task["id"]])
-
-    return root
-
-
-def print_tasks(
-    tasks,
-    output=None,
-    path=None,
-    plain=False,
-    subtasks=False,
-    table_name="Tasks",
-):
-    if subtasks:
-        if output == "json":
-            result = console_helper.treeify(tasks)[-1]
-        else:
-            # passing result ahead as rich can print its own object
-            result = print_tree(tasks, table_name)
-
-    # Setting where the output will be sent
-    file = None
-    if path:
-        path = path.strip()
-        if path[0] != "/":  # If path is not absolute
-            path = os.path.join(os.getcwd(), path)
-
-        if not console_helper.sanitize_path(path):
-            return
-
-        file = open(path, "w+")
-        console = Console(file=file)
-    else:
-        console = Console()
-
-    # Handling output format
-    if path:
-        plain = True
-    if output == "json":
-        if subtasks:
-            result = json.dumps(result, indent=4)
-        console.print_json(data=tasks)
-
-    elif output == "text":
-        if subtasks:
-            console.print(result)
-        else:
-            console.print(f"[bold]{table_name}")
-            console.rule()
-            index = 1
-            for task in tasks:
-                console.print(
-                    f"{index}) Title: {task['title']}\n- Description: {task['description']}\n- Deadline: {task['deadline']}\n",
-                )
-                index += 1
-
-    else:
-        if not subtasks:
-            result = get_table(tasks, plain)
-        console.print(result)
-
-    if file:
-        file.close()
+        label = Text(f"#{task['id']} {task['title']} ", style="bold")
+        label.append(
+            task["status"], style=console_helper.get_status_color(task["status"])
+        )
+        label.append(
+            f" | {task['deadline']} | {task['label']} | priority {task['priority']}",
+            style="dim",
+        )
+        nodes[task["id"]] = Tree(label)
+    for task in tasks:
+        nodes.get(task["parent_id"], root).children.append(nodes[task["id"]])
+    console.print(root)
 
 
 def print_legend():
@@ -199,34 +110,4 @@ def print_tables(tables, current_table):
             table.add_row(f"[#FFFFFF][italic]-> {table_name}")
         else:
             table.add_row(f"[#FFFFFF]{table_name}")
-    console.print(table)
-
-
-def print_sessions(sessions):
-    console = Console()
-    table = Table(title="Session", highlight=True, leading=True)
-    table.add_column("Task", justify="left", style="white")
-    table.add_column("Start Time", justify="left", style="white")
-    table.add_column("End Time", justify="left", style="white")
-    table.add_column("Duration", justify="left", style="white")
-    for session in sessions:
-        table.add_row(
-            f"[#FFFFFF]{session['task_name']}",
-            f"[#FFFFFF]{session['start_datetime']}",
-            f"[#FFFFFF]{session['end_datetime']}",
-            f"[#FFFFFF]{session['duration']}",
-        )
-    console.print(table)
-
-
-def print_session_data(session_data):
-    console = Console()
-    table = Table(title=session_data["title"], highlight=True, leading=True)
-    table.add_column("Application Name", justify="left", style="white")
-    table.add_column("Duration", justify="left", style="white")
-    for session in session_data["data"]:
-        table.add_row(
-            f"[#FFFFFF]{session['application_name']}",
-            f"[#FFFFFF]{session['duration']}",
-        )
     console.print(table)
