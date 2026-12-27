@@ -22,9 +22,9 @@ devcord done
 devcord list --completed --json
 ```
 
-Run `devcord edit` to choose an action first, then choose a task by title.
-`start` marks a task in progress. Completing or deleting a task also affects
-all its descendants. To reopen a task, choose **Reopen completed task** in the edit menu.
+Run `devcord edit` to browse open tasks. Highlight a task and press Space to
+inspect it, Enter to start it, or `?` to see the shortcuts. Use
+`devcord edit --archive` to find a completed task and press Enter to reopen it.
 
 ## Command reference
 
@@ -87,7 +87,7 @@ regardless of view or terminal width.
 
 ### Time spent
 
-Use **Add time spent** in `devcord edit` or run `devcord task -tm 5` and pick
+Press `t` in `devcord edit` or run `devcord task -tm 5` and pick
 a task. Minutes accumulate. Use a negative number to correct an entry.
 No background session tracker runs. The human-readable list shows minutes
 without task IDs.
@@ -103,17 +103,44 @@ The JSON includes the list-local `id` and integer `time_spent` in minutes.
 The second command adds five minutes to task 42 in Lab. The equivalent long
 options are `--table Lab --task-id 42 --time 5`.
 
-### Interactive use and scripting
+### Interactive editing
 
-Run `devcord edit` to pick an action and then a task. For changes such as
-renaming or setting a deadline, enter the new value after selecting the task.
-Supplying an action directly, as in `devcord edit -p 3` or `devcord task -d`,
-opens the task picker immediately. Use `-ar` to pick from completed tasks.
+`devcord edit` keeps the picker open as you work. Each change saves immediately.
+The highlight follows the task when it moves in the list. Completing or deleting
+a task also affects **all its descendants**. Reopening a task only reopens that task.
 
-- Move up and down with the arrow keys or type to search by title.
-- Press Right to open subtasks and Left to return to the parent list.
-- Press Enter to select or Esc to cancel either menu.
-- Use `devcord add "Child" -st` to pick a parent interactively.
+| Key | Action |
+|---|---|
+| ↑ ↓ or `k` `j` | Move between tasks |
+| → ← or `l` `h` | Open subtasks or return to the parent |
+| `/` | Search titles across all levels, including partial matches such as `wt` for “Write tests” |
+| Space | Open or close scrollable task details |
+| Enter | Start a pending task, complete an active task, or reopen a completed task as pending |
+| `i`, `c`, `p` | Set in progress, completed, or pending directly |
+| `n`, `e`, `b` | Edit title, description, or label |
+| `d` | Preview and set a deadline, or leave blank to clear it |
+| `r` then `0`–`5` | Set priority immediately |
+| `t` | Add or subtract minutes |
+| `x` | Review deletion and confirm with `y` or cancel with `n` |
+| `?` | Show shortcuts |
+| Esc | Cancel the current input, close a popup, or leave the picker |
+| `q` | Quit while browsing |
+
+In search, use ↑ ↓ to highlight a result. Enter focuses it without changing
+its status. Esc restores your previous position. While typing in a popup,
+press Enter to save, Esc to cancel, or Ctrl-J for a new line in a description.
+Ctrl-U clears the text before the cursor on the current line.
+
+The deadline popup accepts the usual dates and offsets plus `today`, `tomorrow`
+and weekday names. A weekday means its next occurrence, even if today is
+that weekday.
+
+### Single actions and scripts
+
+Commands such as `devcord edit -p 3`, `devcord task -d`, `devcord start` and
+`devcord add "Child" -st` still let you pick once and exit. Type a title to
+search, press Enter to select, or Esc to cancel. Use `-ar` with `edit` or
+`task` to pick from completed tasks.
 
 For scripts, pass a list-local ID to skip the picker, for example
 `devcord edit 1 -p 3`, `devcord task -id 1 -c` or `devcord add "Child" --parent-id 1`.

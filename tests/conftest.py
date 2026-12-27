@@ -33,3 +33,39 @@ def run():
         return result
 
     return invoke
+
+
+@pytest.fixture
+def picker(monkeypatch):
+    """Drive real key bindings, replacing only the terminal I/O."""
+    import asyncio
+
+    from prompt_toolkit.application import create_app_session
+    from prompt_toolkit.input import create_pipe_input
+    from prompt_toolkit.output import DummyOutput
+
+    from app.terminal import Picker
+
+    def send(keys):
+        def interact(browser):
+            with (
+                create_pipe_input() as pipe,
+                create_app_session(input=pipe, output=DummyOutput()),
+            ):
+                ui = Picker(browser)
+
+                def timeout():
+                    asyncio.get_running_loop().call_later(
+                        2,
+                        lambda: ui.app.exit(
+                            exception=AssertionError("Picker did not exit")
+                        ),
+                    )
+
+                ui.app.pre_run_callables.append(timeout)
+                pipe.send_text(keys)
+                return ui.run()
+
+        monkeypatch.setattr("app.picker.run_picker", interact)
+
+    return send

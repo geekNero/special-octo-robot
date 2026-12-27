@@ -1,0 +1,476 @@
+"""Interactive task picker. Imported only for terminal sessions."""
+
+import sqlite3
+from datetime import date
+
+from prompt_toolkit import Application
+from prompt_toolkit.document import Document
+from prompt_toolkit.filters import Condition
+from prompt_toolkit.key_binding import KeyBindings
+from prompt_toolkit.keys import Keys
+from prompt_toolkit.layout import (
+    ConditionalContainer,
+    Float,
+    FloatContainer,
+    FormattedTextControl,
+    HSplit,
+    Layout,
+    Window,
+)
+from prompt_toolkit.styles import Style
+from prompt_toolkit.widgets import Frame, TextArea
+from rich.cells import cell_len, set_cell_size
+
+from .console_helper import get_priority_color
+from .models import Status
+from .picker import NEXT, Browser, deadline
+from .views import SYMBOL, due, duration
+
+FIELDS = {
+    "n": ("Rename", "title"),
+    "e": ("Description", "description"),
+    "d": ("Deadline", "deadline"),
+    "r": ("Priority", "priority"),
+    "b": ("Label", "label"),
+    "t": ("Add minutes", "minutes"),
+}
+STATES = {"i": Status.ACTIVE, "c": Status.DONE, "p": Status.PENDING}
+HELP = """↑ ↓  or  k j    Move between tasks
+← →  or  h l    Parent / subtasks
+/    Search titles at every level
+Space    View task details
+Enter    Start → complete → reopen
+
+i    Mark in progress
+c    Complete with all subtasks
+p    Mark pending
+n    Rename
+d    Set or clear deadline
+e    Edit description
+r    Set priority (0–5)
+b    Set label
+t    Add minutes (negative to subtract)
+x    Delete with confirmation
+
+Changes save immediately.
+Use devcord edit -ar to reopen completed tasks.
+q or Esc    Close the picker"""
+
+STYLE = Style.from_dict(
+    {
+        "heading": "bg:#183449 #a1edf0 bold",
+        "selected": "bg:#234964 #ffffff bold",
+        "match": "#ffcf66 bold underline",
+        "muted": "#879baa",
+        "accent": "#44c9cc bold",
+        "error": "#ff756f bold",
+        "keys": "bg:#183449 #d2ebf3",
+        "frame": "bg:#172934 #edf6ff",
+        "frame.border": "#5fadb6",
+        "frame.label": "#a1edf0 bold",
+        "field": "bg:#274458 #ffffff",
+    }
+)
+
+
+def fit(text, width):
+    text = " ".join(text.splitlines()).expandtabs(2)
+    if width <= 0:
+        return ""
+    if cell_len(text) > width:
+        return set_cell_size(text, width - 1) + "…"
+    return set_cell_size(text, width)
+
+
+def line(content, style=""):
+    return Window(
+        FormattedTextControl(content), height=1, style=style, wrap_lines=False
+    )
+
+
+class Picker:
+    def __init__(self, browser: Browser):
+        self.browser = browser
+        self.editing = browser.db is not None
+        self.popup = None
+        self.notice = ""
+        self.error = ""
+        self.search = TextArea(multiline=False, prompt=" / ", style="class:field")
+        self.search.buffer.on_text_changed += self.filter
+        self.listing = Window(
+            FormattedTextControl(self.rows, focusable=True), always_hide_cursor=True
+        )
+        self.container = FloatContainer(
+            HSplit(
+                [
+                    line(self.header, "class:heading"),
+                    ConditionalContainer(
+                        self.search, Condition(lambda: self.searching)
+                    ),
+                    self.listing,
+                    line(self.context),
+                    line(self.footer, "class:keys"),
+                ]
+            ),
+            floats=[],
+        )
+        self.app = Application(
+            layout=Layout(self.container, focused_element=self.listing),
+            key_bindings=self.bindings(),
+            style=STYLE,
+            full_screen=True,
+        )
+        self.app.ttimeoutlen = 0.05
+
+    def run(self):
+        try:
+            return self.app.run(set_exception_handler=False)
+        except (EOFError, KeyboardInterrupt):
+            return None
+
+    @property
+    def searching(self):
+        return self.browser.matches is not None
+
+    @property
+    def width(self):
+        return self.app.output.get_size().columns
+
+    def header(self):
+        b = self.browser
+        title = b.table + (" · Completed" if b.archive else "")
+        if self.searching:
+            title += "  /  Search"
+        elif b.parent is not None:
+            title += " › " + b.path(b.current)
+        count = f"  {b.index + 1 if b.rows else 0}/{len(b.rows)} "
+        return fit(" " + title, self.width - len(count)) + count
+
+    def rows(self):
+        b = self.browser
+        if not b.rows:
+            if self.searching:
+                return "  No matches"
+            return "  No completed tasks" if b.archive else "  No open tasks"
+        height = max(1, self.app.output.get_size().rows - 3 - int(self.searching))
+        first = b.index // height * height
+        result = []
+        today = date.today()
+        for index, task in enumerate(b.rows[first : first + height], first):
+            if result:
+                result.append(("", "\n"))
+            result.extend(self.row(task, index == b.index, today))
+        return result
+
+    def row(self, task, selected, today):
+        b, width = self.browser, self.width
+        base = "class:selected " if selected else ""
+        prefix = " › " if selected else "   "
+        color = get_priority_color(task.priority) if task.priority else ""
+        yield base, prefix
+        yield base + color, SYMBOL[task.status] + " "
+        suffix = ""
+        if task.id in b.progress and width >= 32:
+            done, total = b.progress[task.id]
+            suffix += f" {done}/{total}"
+        if b.children.get(task.id):
+            suffix += " ›"
+        room = width - 6 - (10 if width >= 46 else 0) - (10 if width >= 58 else 0)
+        if self.searching and task.parent_id is not None:
+            path = b.path(task)
+            if path and room >= 16:
+                suffix += "  ‹ " + fit(path, min(room // 2, cell_len(path)))
+        title = fit(task.title, room - cell_len(suffix))
+        hits = b.matches[task.id] if self.searching else ()
+        last = 0
+        for i in hits:
+            if i >= len(title):
+                break
+            yield base, title[last:i]
+            yield base + "class:match", title[i]
+            last = i + 1
+        yield base, title[last:]
+        yield base + "class:muted", suffix
+        if width >= 46:
+            overdue = (
+                task.deadline and task.deadline < today and task.status != Status.DONE
+            )
+            day = due(task, today, short=True).plain
+            yield base + ("class:error" if overdue else ""), fit(day.rjust(10), 10)
+        if width >= 58:
+            time = duration(task.time_spent) if task.time_spent else ""
+            yield base + "class:muted", fit(time.rjust(10), 10)
+        yield base, " "
+
+    def context(self):
+        task = self.browser.current
+        if self.notice:
+            return [
+                (
+                    "class:error" if self.error else "class:accent",
+                    fit(" " + self.notice, self.width),
+                )
+            ]
+        if not task:
+            return ""
+        parts = [task.status.value, f"P{task.priority}"]
+        if task.label:
+            parts.append("#" + task.label)
+        if task.deadline:
+            parts.append(task.deadline.strftime("%d %b %Y"))
+        if task.time_spent:
+            parts.append(duration(task.time_spent))
+        if self.searching and task.parent_id:
+            parts.insert(0, self.browser.path(task))
+        return fit(" " + "  ·  ".join(parts), self.width)
+
+    def footer(self):
+        task = self.browser.current
+        if self.searching:
+            action = "Focus" if self.editing else "Select"
+            return f" Enter {action}  ↑↓ Move  Esc Cancel"
+        if not self.editing:
+            if self.width < 64:
+                return " ↵ Select  / Search  Esc Cancel"
+            return " Enter Select  ↑↓ Move  ←→ Levels  Type to search  Esc Cancel"
+        if not task:
+            return " ? Keys  q Quit"
+        action = NEXT[task.status][0]
+        if task.status == Status.ACTIVE and task.subtasks:
+            action += " tree"
+        if self.width < 44:
+            return f" ↵ {action}  / Find  ? Keys  q"
+        hints = [
+            f"Enter {action}",
+            "/ Search",
+            "Space Details",
+            "n Rename",
+            "d Due",
+            "↑↓ Move",
+            "←→ Levels",
+        ]
+        end = "  ? Keys  q Quit"
+        while len("  ".join(hints) + end) >= self.width:
+            hints.pop()
+        return " " + "  ".join(hints) + end
+
+    def filter(self, buffer):
+        if self.searching:
+            self.browser.search(buffer.text)
+
+    def begin_search(self, text=""):
+        self.search.buffer.reset(Document(text, len(text)))
+        self.browser.search(text)
+        self.app.layout.focus(self.search)
+
+    def close_popup(self):
+        self.app.layout.focus_last()
+        self.container.floats.clear()
+        self.popup = None
+        self.error = ""
+
+    def details(self, task):
+        path = self.browser.path(task)
+        progress = self.browser.progress.get(task.id)
+        count = (
+            f"{progress[0]}/{progress[1]} completed" if progress else str(task.subtasks)
+        )
+        return (
+            f"{path + ' › ' if path else ''}{task.title}\n\n"
+            f"{task.status.value}  ·  Priority {task.priority}\n"
+            f"Deadline   {task.deadline or '—'}\n"
+            f"Label      {task.label or '—'}\n"
+            f"Time       {duration(task.time_spent)}\n"
+            f"Subtasks   {count}\n\n"
+            f"{task.description or 'No description'}"
+        )
+
+    def open_popup(self, key):
+        b = self.browser
+        task = b.current
+        readonly = key in (" ", "?", "x", "r")
+        if key == " ":
+            title, text = "Task details", self.details(task)
+        elif key == "?":
+            title, text = "Shortcuts", HELP
+        elif key == "x":
+            count = b.descendant_count()
+            title = "Delete task?"
+            scope = f" and {count} subtask{'s' if count != 1 else ''}" if count else ""
+            text = f"Delete this task{scope}?\n{task.title}"
+        else:
+            title, field = FIELDS[key]
+            text = str(getattr(task, field, None) or "")
+            if key == "d" and task.deadline:
+                title += f" · {task.deadline}"
+                text = ""
+            if key == "r":
+                text = f"Current priority  {task.priority}    Choose 0–5"
+            if key == "t":
+                title += f" · {duration(task.time_spent)} spent"
+        self.popup = key
+        self.error = ""
+        multiline = readonly or key == "e"
+        self.field = TextArea(
+            text=text,
+            read_only=readonly,
+            multiline=multiline,
+            wrap_lines=multiline,
+            style="" if readonly else "class:field",
+        )
+        self.field.window.always_hide_cursor = Condition(lambda: readonly)
+        if not readonly:
+            self.field.buffer.cursor_position = len(text)
+            self.field.buffer.on_text_changed += self.clear_error
+        body = HSplit([self.field, line(self.hint, "class:accent")])
+        frame = Frame(body, title=title)
+        height = {" ": 16, "?": 23, "x": 7, "r": 5, "e": 10}.get(key, 4)
+        self.container.floats.append(
+            Float(
+                content=frame,
+                width=lambda: min(62, max(1, self.width - 2)),
+                height=lambda: min(height, max(1, self.app.output.get_size().rows - 2)),
+            )
+        )
+        self.app.layout.focus(self.field)
+
+    def clear_error(self, _):
+        self.error = ""
+
+    def hint(self):
+        if self.error:
+            return [("class:error", self.error)]
+        if self.popup in (" ", "?"):
+            return "↑↓ Scroll   Esc Close"
+        if self.popup == "x":
+            return "y Delete   n / Esc Cancel"
+        if self.popup == "r":
+            return "0 Clear   1–5 Set priority   Esc Cancel"
+        if self.popup == "d":
+            if not self.field.text.strip():
+                return "Enter Clear   today, +3, Friday or DD/MM/YYYY"
+            try:
+                day = deadline(self.field.text, date.today())
+                return day.strftime("%a, %d %b %Y") + "   Enter Save   Esc Cancel"
+            except (ValueError, OverflowError):
+                return "Try tomorrow, +3, Friday or DD/MM/YYYY"
+        return "Enter Save   Esc Cancel" + (
+            "   Ctrl-J New line" if self.popup == "e" else ""
+        )
+
+    def save(self, **changes):
+        task = self.browser.current
+        self.browser.update(**changes)
+        if self.popup:
+            self.close_popup()
+        result = "Deleted" if "delete" in changes else "Saved"
+        if "status" in changes:
+            result = changes["status"].value
+        self.notice = f"{result}  ·  {changes.get('title', task.title)}"
+
+    def submit(self):
+        key = self.popup
+        text = self.field.text
+        if key == "d":
+            if text.strip():
+                self.save(deadline=deadline(text, date.today()))
+            else:
+                self.save(clear_deadline=True)
+        elif key == "t":
+            try:
+                minutes = int(text)
+            except ValueError:
+                raise ValueError("Enter a whole number of minutes.") from None
+            self.save(minutes=minutes)
+        else:
+            self.save(**{FIELDS[key][1]: text})
+
+    def bindings(self):
+        kb = KeyBindings()
+        b = self.browser
+        browsing = Condition(lambda: not self.popup and not self.searching)
+        reading = Condition(lambda: self.popup in ("?", " ", "r", "x"))
+
+        @kb.add("c-c")
+        @kb.add("escape", eager=True)
+        def cancel(event):
+            if self.popup:
+                self.close_popup()
+            elif self.searching and self.editing:
+                b.end_search(False)
+                self.app.layout.focus_last()
+            else:
+                event.app.exit()
+
+        @kb.add("c-j", filter=Condition(lambda: self.popup == "e"))
+        def newline(event):
+            event.current_buffer.newline()
+
+        navigating = Condition(lambda: not self.popup)
+
+        @kb.add("up", filter=navigating)
+        @kb.add("down", filter=navigating)
+        @kb.add("left", filter=browsing)
+        @kb.add("right", filter=browsing)
+        @kb.add("enter")
+        @kb.add("<any>", filter=browsing)
+        def handle(event):
+            key = event.key_sequence[-1].key
+            self.notice = self.error = ""
+            try:
+                self.press(key)
+            except (ValueError, OverflowError, sqlite3.Error) as error:
+                self.error = str(error)
+                if not self.popup:
+                    self.notice = self.error
+
+        # Read-only buffers have their own navigation keys. Override only
+        # the ones with a meaning in the active dialog.
+        for key in "ynq ?012345":
+            kb.add(key, filter=reading)(handle)
+        return kb
+
+    def press(self, key):
+        b = self.browser
+        task = b.current
+        if self.popup:
+            if self.popup == "x" and key == "y":
+                self.save(delete=True)
+            elif self.popup == "x" and key == "n":
+                self.close_popup()
+            elif self.popup == "r" and key in "012345":
+                self.save(priority=int(key))
+            elif self.popup in (" ", "?") and key in (" ", "?", "q", Keys.Enter):
+                self.close_popup()
+            elif self.popup in FIELDS and self.popup != "r" and key == Keys.Enter:
+                self.submit()
+            return
+        if key in ("up", "down"):
+            b.move(-1 if key == "up" else 1)
+        elif key == Keys.Enter and task:
+            if not self.editing:
+                self.app.exit(result=task.id)
+            elif self.searching:
+                b.end_search(True)
+                self.app.layout.focus_last()
+            else:
+                self.save(status=NEXT[task.status][1])
+        elif key == "left" or (self.editing and key == "h"):
+            b.ascend()
+        elif key == "right" or (self.editing and key == "l"):
+            b.descend()
+        elif key == "/":
+            self.begin_search()
+        elif key == " " and task:
+            self.open_popup(key)
+        elif not self.editing:
+            if len(key) == 1 and key.isprintable():
+                self.begin_search(key)
+        elif key == "q":
+            self.app.exit()
+        elif key in ("j", "k"):
+            b.move(1 if key == "j" else -1)
+        elif key == "?" or task and (key in FIELDS or key == "x"):
+            self.open_popup(key)
+        elif task and key in STATES:
+            self.save(status=STATES[key])

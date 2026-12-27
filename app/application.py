@@ -138,6 +138,7 @@ def edit_task(
     deadline=None,
     priority=None,
     label=None,
+    clear_deadline=False,
     minutes: int = 0,
     delete=False,
 ):
@@ -160,11 +161,13 @@ def edit_task(
         now = int(time.time())
         db.execute(
             """UPDATE tasks SET title=coalesce(?,title),description=coalesce(?,description),
-            deadline=coalesce(?,deadline),priority=coalesce(?,priority),label=coalesce(?,label),
+            deadline=CASE WHEN ? THEN NULL ELSE coalesce(?,deadline) END,
+            priority=coalesce(?,priority),label=coalesce(?,label),
             time_spent=time_spent+?, updated_at=? WHERE list_id=? AND id=?""",
             (
                 title,
                 description,
+                clear_deadline,
                 deadline.isoformat() if deadline else None,
                 priority,
                 label,

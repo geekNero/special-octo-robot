@@ -100,28 +100,6 @@ def test_protect_storage_from_exports(run):
     assert json.loads(run("list", "--json").output)[0]["title"] == "Keep this"
 
 
-def test_picker_navigation(db, monkeypatch):
-    curses = pytest.importorskip("curses")
-    from unittest.mock import Mock
-
-    from app.application import add_task, list_tasks
-    from app.helper import menu
-
-    monkeypatch.setattr(curses, "curs_set", lambda _: None)
-    add_task(db, "tasks", "root")
-    add_task(db, "tasks", "child", parent_id=1)
-    add_task(db, "tasks", "second")
-    tasks = list_tasks(db, "tasks", subtasks=True)
-    screen = Mock()
-    screen.getmaxyx.return_value = (20, 70)
-    screen.getch.side_effect = [curses.KEY_RIGHT, 10]
-    assert menu(screen, tasks, "tasks") == 2
-    screen.getch.side_effect = [curses.KEY_RIGHT, curses.KEY_LEFT, ord("s"), 10]
-    assert menu(screen, tasks, "tasks") == 3
-    screen.getch.side_effect = [27]
-    assert menu(screen, tasks, "tasks") is None
-
-
 def test_reopening_and_relative_dates(run):
     run("add", "Test", "--date", "+0")
     run("done", "1")
@@ -131,23 +109,16 @@ def test_reopening_and_relative_dates(run):
     assert len(json.loads(run("list", "--date", "+1", "--json").output)) == 1
 
 
-def test_edit_menu_order_and_values(run, monkeypatch):
+def test_explicit_actions_pick_only_once(run, monkeypatch):
     run("add", "First")
     run("add", "Second")
     menus = []
 
     def pick(items, title):
         menus.append(title)
-        if title == "Edit action":
-            return next(i.id for i in items if i.title == "Set priority")
         return next(i.id for i in items if i.title == "Second")
 
-    monkeypatch.setattr("app.helper.choose", pick)
-    run("edit", input="4\n")
-    assert menus == ["Edit action", "tasks"]
-    items = json.loads(run("list", "--json").output)
-    assert {t["title"]: t["priority"] for t in items} == {"First": 0, "Second": 4}
-    menus.clear()
+    monkeypatch.setattr("app.picker.choose", pick)
     run("edit", "--priority", "0")
     run("task", "-n", "Renamed")
     assert menus == ["tasks", "tasks"]
@@ -158,7 +129,7 @@ def test_edit_menu_order_and_values(run, monkeypatch):
 def test_short_actions_pick_by_title(run, monkeypatch, command):
     run("add", "Primary")
     run("add", "Other")
-    monkeypatch.setattr("app.helper.choose", lambda items, title: items[1].id)
+    monkeypatch.setattr("app.picker.choose", lambda items, title: items[1].id)
     run(command)
     items = json.loads(run("list", "--json").output)
     assert any(t["title"] == "Primary" and t["status"] == "Pending" for t in items)
@@ -166,22 +137,6 @@ def test_short_actions_pick_by_title(run, monkeypatch, command):
         assert items[0]["title"] == "Other" and items[0]["status"] == "In Progress"
     else:
         assert len(items) == 1
-
-
-@pytest.mark.parametrize("cancel_at", ["Edit action", "tasks"])
-def test_edit_cancel_does_not_modify_data(run, monkeypatch, cancel_at):
-    import click
-
-    run("add", "Keep")
-
-    def pick(items, title):
-        if title == cancel_at:
-            raise click.exceptions.Exit()
-        return next(i.id for i in items if i.title == "Mark completed")
-
-    monkeypatch.setattr("app.helper.choose", pick)
-    run("edit")
-    assert json.loads(run("list", "--json").output)[0]["title"] == "Keep"
 
 
 def test_subtask_tree_layout(run):
@@ -215,7 +170,7 @@ def test_polybar_time_and_human_output(run, monkeypatch):
     def no_picker(*_):
         pytest.fail("Headless calls must not open the picker")
 
-    monkeypatch.setattr("app.helper.choose", no_picker)
+    monkeypatch.setattr("app.picker.choose", no_picker)
     run("add", "Primary")
     run("lists", "create", "Lab")
     run("add", "Review", "-tb", "Lab")
@@ -232,17 +187,15 @@ def test_polybar_time_and_human_output(run, monkeypatch):
     assert "Time Spent: 23m" in run("list", "-tb", "Lab", "-o", "text").output
 
 
-def test_picker_time_updates_child_only(run, monkeypatch):
+def test_picker_time_updates_child_only(run, picker):
     run("add", "Parent")
     run("add", "Child", "--parent-id", "1")
 
-    def pick(items, title):
-        target = "Add time spent" if title == "Edit action" else "Child"
-        return next(item.id for item in items if item.title == target)
-
-    monkeypatch.setattr("app.helper.choose", pick)
-    run("edit", input="7\n")
+    picker("lt7\rq")
+    run("edit")
+    picker("Child\r")
     run("task", "-tm", "3")
+    picker("Child\r")
     run("edit", "--time", "0")
     result = json.loads(run("list", "-st", "--json").output)
     assert {row["title"]: row["time_spent"] for row in result} == {

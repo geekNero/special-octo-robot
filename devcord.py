@@ -52,7 +52,7 @@ def selected(db, table):
 
 
 def choose(db, table, archive=False):
-    from app.helper import choose as picker
+    from app.picker import choose as picker
 
     tasks = application.list_tasks(
         db, table, subtasks=True, statuses=[Status.DONE] if archive else ()
@@ -433,51 +433,6 @@ for command in ("list", "today", "week"):
     listing_command(command)
 
 
-def edit_menu(db, table, task_id, archive):
-    from app.helper import choose_action
-
-    actions = {
-        "name": "Rename",
-        "desc": "Edit description",
-        "priority": "Set priority",
-        "label": "Set label",
-        "when": "Set deadline",
-        "minutes": "Add time spent",
-        "inprogress": "Mark in progress",
-        "completed": "Mark completed",
-        "pending": "Mark pending",
-        "subtasks": "View subtasks",
-        "delete": "Delete",
-    }
-    if task_id is None and not archive:
-        actions["reopen"] = "Reopen completed task"
-    action = choose_action(actions)
-    if task_id is None:
-        task_id = choose(db, table, archive or action == "reopen")
-    current = application.get_task(db, database.list_id(db, table), task_id)
-    if action == "reopen":
-        action = "pending"
-    value = True
-    if action == "name":
-        value = click.prompt("New title", default=current.title)
-    elif action == "priority":
-        value = click.prompt(
-            "Priority (0–5)", type=click.IntRange(0, 5), default=current.priority
-        )
-    elif action == "label":
-        value = click.prompt("Label", default=current.label or "")
-    elif action == "minutes":
-        value = click.prompt(
-            f"Minutes to add (currently {current.time_spent}m)", type=int
-        )
-    elif action == "when":
-        value = click.prompt("Deadline (DD/MM/YYYY or +days)")
-    elif action == "delete":
-        if not click.confirm(f'Delete "{current.title}" and its subtasks?'):
-            raise click.exceptions.Exit()
-    return task_id, {action: value}
-
-
 @cli.command()
 @click.argument("task_id", type=int, required=False)
 @click.option("-n", "--name")
@@ -487,14 +442,20 @@ def edit_menu(db, table, task_id, archive):
 @task_options
 @click.pass_context
 def edit(ctx, task_id, table, archive, **options):
-    """Choose an edit action, then a task. Explicit options skip the action menu."""
+    """Browse and edit tasks with keyboard shortcuts.
+
+    Use / to search, Space for details and ? for all shortcuts. Enter starts,
+    completes or reopens the highlighted task. Use --archive to reopen tasks.
+    An explicit edit option applies once to the chosen task or supplied ID.
+    """
     if not any(
         ctx.get_parameter_source(key) == click.core.ParameterSource.COMMANDLINE
         for key in options
     ):
+        from app.picker import edit_tasks
+
         db = connection()
-        table = selected(db, table)
-        task_id, options = edit_menu(db, table, task_id, archive)
+        return edit_tasks(db, selected(db, table), task_id, archive)
     ctx.invoke(task, task_id=task_id, table=table, archive=archive, **options)
 
 
