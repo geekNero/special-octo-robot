@@ -1,0 +1,192 @@
+"""Task navigation shared by the editor and single-action pickers."""
+
+import sys
+from collections import defaultdict
+from datetime import date, timedelta
+
+import click
+
+from . import application
+from .models import Status, Task
+
+NEXT = {
+    Status.PENDING: ("Start", Status.ACTIVE),
+    Status.ACTIVE: ("Complete", Status.DONE),
+    Status.DONE: ("Reopen", Status.PENDING),
+}
+
+
+def deadline(value: str, today: date) -> date:
+    from .dates import parse_date
+
+    value = value.strip().lower()
+    if value == "today":
+        return today
+    if value == "tomorrow":
+        return today + timedelta(days=1)
+    weekdays = "monday tuesday wednesday thursday friday saturday sunday".split()
+    if value in weekdays:
+        return today + timedelta(
+            days=(weekdays.index(value) - today.weekday()) % 7 or 7
+        )
+    return parse_date(value, today)
+
+
+def match(title, query):
+    """Return matching character offsets, preferring a contiguous phrase."""
+    title = title.lower()
+    start = title.find(query)
+    if start >= 0:
+        return list(range(start, start + len(query)))
+    positions = []
+    for char in query:
+        start = title.find(char, positions[-1] + 1 if positions else 0)
+        if start < 0:
+            return None
+        positions.append(start)
+    return positions
+
+
+class Browser:
+    def __init__(self, tasks, table, *, db=None, task_id=None, archive=False):
+        self.table = table
+        self.db = db
+        self.archive = archive
+        self.parent = None
+        self.index = 0
+        self.matches = None
+        self._load(tasks)
+        if task_id is not None:
+            if task_id not in self.tasks:
+                raise ValueError("Task does not exist.")
+            self.focus(self.tasks[task_id])
+
+    def _load(self, tasks):
+        self.all = {t.id: t for t in tasks}
+        self.tasks = {
+            t.id: t
+            for t in tasks
+            if self.db is None or (t.status == Status.DONE) == self.archive
+        }
+        self.children = defaultdict(list)
+        for t in self.tasks.values():
+            # A status filter can hide the parent of a visible task.
+            self.children[self.level(t)].append(t)
+        self.progress = (
+            application.child_progress(self.db, self.table)
+            if self.db is not None
+            else {}
+        )
+
+    def level(self, task):
+        return task.parent_id if task.parent_id in self.tasks else None
+
+    def path(self, task):
+        names = []
+        while task.parent_id in self.all:
+            task = self.all[task.parent_id]
+            names.append(task.title)
+        return " › ".join(reversed(names))
+
+    @property
+    def rows(self):
+        return self.results if self.matches is not None else self.children[self.parent]
+
+    @property
+    def current(self) -> Task | None:
+        return self.rows[self.index] if self.rows else None
+
+    def move(self, delta):
+        if self.rows:
+            self.index = (self.index + delta) % len(self.rows)
+
+    def focus(self, task):
+        self.parent = self.level(task)
+        self.index = self.rows.index(task)
+
+    def descend(self):
+        if self.current and self.children.get(self.current.id):
+            self.parent = self.current.id
+            self.index = 0
+
+    def ascend(self):
+        if self.parent is not None:
+            self.focus(self.tasks[self.parent])
+
+    def search(self, query):
+        if self.matches is None:
+            self.previous = self.index
+        self.matches = {}
+        self.results = []
+        query = query.strip().lower()
+        for task in self.tasks.values():
+            positions = match(task.title, query)
+            if positions is not None:
+                self.matches[task.id] = positions
+                self.results.append(task)
+
+        def rank(task):
+            hits = self.matches[task.id]
+            return hits[-1] - hits[0], hits[0]
+
+        if query:
+            self.results.sort(key=rank)
+        self.index = 0
+
+    def end_search(self, accept):
+        task = self.current
+        self.matches = None
+        self.index = self.previous
+        if accept and task:
+            self.focus(task)
+
+    def descendant_count(self):
+        return (
+            len(application.list_tasks(self.db, self.table, root=self.current.id)) - 1
+        )
+
+    def update(self, **changes):
+        task = self.current
+        application.edit_task(self.db, self.table, task.id, **changes)
+        self._load(load_tasks(self.db, self.table))
+        # Edits can reorder siblings or remove the last visible child.
+        if task.id in self.tasks:
+            self.focus(self.tasks[task.id])
+        elif self.rows:
+            self.index = min(self.index, len(self.rows) - 1)
+        elif self.parent in self.tasks:
+            self.ascend()
+        else:
+            self.parent, self.index = None, 0
+
+
+def load_tasks(db, table):
+    return application.list_tasks(db, table, subtasks=True, statuses=tuple(Status))
+
+
+def run_picker(browser):
+    if not browser.tasks:
+        raise click.ClickException(
+            "No completed tasks." if browser.archive else "No open tasks."
+        )
+    if not sys.stdin.isatty() or not sys.stdout.isatty():
+        raise click.ClickException(
+            "Interactive selection requires a terminal. In scripts, supply the action and task ID."
+        )
+    from .terminal import Picker
+
+    return Picker(browser).run()
+
+
+def choose(tasks, table):
+    selected = run_picker(Browser(tasks, table))
+    if selected is None:
+        raise click.exceptions.Exit()
+    return selected
+
+
+def edit_tasks(db, table, task_id=None, archive=False):
+    tasks = load_tasks(db, table)
+    if task_id is not None:
+        archive = any(t.id == task_id and t.status == Status.DONE for t in tasks)
+    run_picker(Browser(tasks, table, db=db, task_id=task_id, archive=archive))

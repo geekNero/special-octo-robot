@@ -1,693 +1,504 @@
+import json
 import os
+import sqlite3
+from dataclasses import asdict
+from datetime import date
+from pathlib import Path
 
 import click
 
-from app import application
-from app.config import check_unicode_support
-from app.config import get_config
-from app.config import initialize_config
-from app.config import update_config
-from app.console import print_legend
-from app.console import print_session_data
-from app.console import print_sessions
-from app.console import print_tables
-from app.console import print_tasks
-from app.constants import config_path
-from app.constants import db_path
-from app.constants import DEFAULT_TABLE
-from app.constants import path
-from app.constants import STATUS_COMPLETED
-from app.constants import STATUS_IN_PROGRESS
-from app.constants import STATUS_PENDING
-from app.database import initialize
-from app.helper import check_table_exists
-from app.helper import lister
-from app.helper import session_lister
-from app.migrations import update_version
-from app.utility import check_if_relative_deadline
-from app.utility import convert_time_to_epoch
-from app.utility import display_error_message
-from jira.application import update_issues
-from jira.console import set_jira_config
-from jira.console import set_organization_email
-from jira.console import set_organization_url
-from jira.console import set_token
-
-CONTEXT_SETTINGS = dict(help_option_names=["-h", "--help"])
+from app import application, database
+from app.__version__ import VERSION
+from app.config import data_paths
+from app.dates import parse_date, week_bounds
+from app.models import Status
 
 
-@click.group(context_settings=CONTEXT_SETTINGS)
-@click.pass_context
-def cli(ctx):
-    """
-    Devcord is a CLI tool for developers to help them with their daily tasks.
-    """
-    ctx.ensure_object(dict)
-    if not path:
-        display_error_message(
-            "Could not find the path to the database, raise an issue with the developers.",
+class Commands(click.Group):
+    def invoke(self, ctx):
+        try:
+            return super().invoke(ctx)
+        except (ValueError, OSError, sqlite3.Error, OverflowError) as error:
+            raise click.ClickException(str(error)) from error
+
+
+@click.group(cls=Commands, context_settings={"help_option_names": ["-h", "--help"]})
+@click.version_option(version=VERSION)
+def cli():
+    """Manage local tasks and lists offline."""
+
+
+def connection():
+    ctx = click.get_current_context().find_root()
+    if ctx.obj is None:
+        db, backup = database.connect(*data_paths())
+        ctx.call_on_close(db.close)
+        ctx.obj = db
+        if backup:
+            click.echo(f"Saved pre-upgrade database to {backup}", err=True)
+    return ctx.obj
+
+
+def list_name(value):
+    if not value.strip() or any(not (c.isalnum() or c in "_ ") for c in value):
+        raise click.BadParameter(
+            "Use letters, numbers, underscores or spaces for list names."
         )
-        ctx.abort()
-        return
-
-    # db_path as well as config_path can only be set if path is not None
-    if not os.path.exists(db_path):
-        os.makedirs(path, exist_ok=True)
-        initialize(DEFAULT_TABLE)
-    if not os.path.exists(config_path):
-        ctx.obj["config"] = initialize_config(config_path)
-    else:
-        ctx.obj["config"] = get_config(config_path)
-
-    ctx.obj["config"]["unicode"] = check_unicode_support()
-    update_version(ctx.obj["config"])
+    return value.replace(" ", "_")
 
 
-@cli.command()
-@click.pass_context
-@click.option("-l", "--list", is_flag=True, help="List all the tasks")
-@click.option("-a", "--add", help="Add a new task", type=str)
-@click.option("-d", "--desc", is_flag=True, help="Add a description to a task")
-@click.option("-p", "--priority", help="Set the priority of a task", type=int)
-@click.option("-t", "--today", is_flag=True, help="Perform for all the tasks for today")
-@click.option(
-    "-w",
-    "--week",
-    is_flag=True,
-    help="Perform for all the tasks for this week",
-)
-@click.option(
-    "-dt",
-    "--date",
-    help='Perform for all the tasks for this date, example date format: "dd/mm/yyyy/"',
-    type=str,
-)
-@click.option(
-    "-i",
-    "--inprogress",
-    is_flag=True,
-    help="Perform for all the tasks that are in progress",
-)
-@click.option(
-    "-c",
-    "--completed",
-    is_flag=True,
-    help="Perform for all the tasks that are completed",
-)
-@click.option(
-    "-pd",
-    "--pending",
-    is_flag=True,
-    help="Perform for all the tasks that are pending",
-)
-@click.option(
-    "-lb",
-    "--label",
-    help="Perform for all the tasks with a specific label",
-    type=str,
-)
-@click.option("-o", "--output", help="Specify Output Format", type=str)
-@click.option("--path", help="Specify Output File", type=click.Path(exists=True))
-@click.option("-st", "--subtask", is_flag=True, help="List or add subtasks")
-@click.option("-tb", "--table", help="Specify Table", type=str)
-def tasks(
-    ctx,
-    list: bool = False,
-    add: str = None,
-    desc: bool = False,
-    priority: int = None,
-    today: bool = False,
-    week: bool = False,
-    date: str = None,
-    inprogress: bool = False,
-    completed: bool = False,
-    pending: bool = False,
-    label: str = None,
-    output: str = None,
-    path: str = None,
-    subtask: bool = False,
-    table: str = None,
-):
-    """
-    Create and List tasks.
-    """
-
-    if not table:
-        table = ctx.obj["config"].get("current_table", DEFAULT_TABLE)
-
-    if not add and not list:
-        display_error_message("Please specify an action.")
-        return
-
-    if date:
-        date = check_if_relative_deadline(date)
-        if date is False:
-            return
-
-        err = convert_time_to_epoch(date)
-        if type(err) == str:
-            display_error_message(date)
-            click.echo('Example: "01/01/2020"')
-            return
-
-    if list:
-
-        task_list = application.list_tasks(
-            table=table,
-            priority=priority,
-            today=today,
-            week=week,
-            inprogress=inprogress,
-            completed=completed,
-            pending=pending,
-            label=label,
-            subtasks=subtask,
-            date=date,
-        )
-
-        if (
-            priority is not None
-            or today
-            or week
-            or inprogress
-            or completed
-            or pending
-            or label
-        ):
-            subtask = False
-
-        if task_list:
-            print_tasks(
-                task_list,
-                output,
-                path,
-                ctx.obj["config"]["unicode"] is False,
-                subtask,
-                table,
-            )
-        else:
-            click.echo(
-                click.style(
-                    "Info: No tasks found.",
-                    fg="yellow",
-                ),
-            )
-
-    elif add:
-        parent = None
-        description = "No given description"
-        if desc:
-            description = click.edit()
-        if subtask:
-            parent = lister(
-                table=table,
-            )
-
-            if parent == {}:
-                return
-
-            if parent is None:
-                display_error_message("Parent task does not exist.")
-                return
-
-            children = [
-                item["title"] for item in application.get_subtasks(parent["id"], table)
-            ]
-        else:
-            children = [item["title"] for item in application.list_tasks(table=table)]
-
-        if add in children:
-            display_error_message("Task with same name already exists on this level.")
-            return
-
-        application.add_tasks(
-            add,
-            table,
-            description,
-            priority,
-            today,
-            week,
-            date,
-            inprogress,
-            completed,
-            pending,
-            label,
-            parent,
-        )
+def selected(db, table):
+    return list_name(table) if table is not None else database.current_list(db)
 
 
-@cli.command()
-@click.pass_context
-@click.option(
-    "-d",
-    "--desc",
-    help="View and edit description of the task",
-    is_flag=True,
-)
-@click.option(
-    "-i",
-    "--inprogress",
-    is_flag=True,
-    help="Mark Task As In Progress",
-)
-@click.option(
-    "-c",
-    "--completed",
-    is_flag=True,
-    help="Mark Task As Completed",
-)
-@click.option(
-    "-pd",
-    "--pending",
-    is_flag=True,
-    help="Mark Task As Pending",
-)
-@click.option(
-    "-st",
-    "--subtasks",
-    is_flag=True,
-    help="List All Subtask Of Task",
-)
-@click.option(
-    "-w",
-    "--week",
-    is_flag=True,
-    help="Change deadline to this week",
-)
-@click.option("-t", "--today", is_flag=True, help="Change deadline to today")
-@click.option("-dl", "--delete", is_flag=True, help="Delete task")
-@click.option("-n", "--name", help="Change the name of the task", type=str)
-@click.option("-p", "--priority", help="Change the priority of the task", type=int)
-@click.option("-dd", "--deadline", help="Change the deadline of the task", type=str)
-@click.option("-lb", "--label", help="Change the label of the task", type=str)
-@click.option("-ar", "--archive", is_flag=True, help="Edit Completed the task")
-@click.option("-tb", "--table", help="Specify Table", type=str)
-@click.option("-id", "--task-id", help="Specify task ID headlessly", type=int)
-def task(
-    ctx,
-    desc: bool = False,
-    inprogress: bool = False,
-    completed: bool = False,
-    pending: bool = False,
-    subtasks: bool = False,
-    week: bool = False,
-    today: bool = False,
-    delete: bool = False,
-    name: str = None,
-    priority: int = None,
-    deadline: str = None,
-    label: str = None,
-    archive: bool = False,
-    table: str = None,
-    task_id: int = None,
-):
-    """
-    Modify a specific task.
-    """
+def choose(db, table, archive=False):
+    from app.picker import choose as picker
 
-    if table is None:
-        table = ctx.obj["config"].get("current_table", DEFAULT_TABLE)
+    tasks = application.list_tasks(
+        db, table, subtasks=True, statuses=[Status.DONE] if archive else ()
+    )
+    return picker(tasks, table)
 
-    if task_id is not None:
-        current_task = application.search_task(task_id, table)
-        if not current_task:
-            display_error_message("Task does not exist.")
-            return
-    else:
-        current_task = lister(
-            table=table,
-            completed=archive,
-        )
 
-        if current_task == {}:
-            return
-
-        if current_task is None:
-            display_error_message("Task does not exist.")
-            return
-
-    update_config(config_path, ctx.obj["config"])
-
-    if inprogress:
-        current_task["status"] = STATUS_IN_PROGRESS
-    elif pending:
-        current_task["status"] = STATUS_PENDING
-    elif completed:
-        current_task["status"] = STATUS_COMPLETED
-
-    if name:
-        current_task["title"] = name
-        parent_id = current_task.get("parent_id", -1)
-        if parent_id:
-            children = [
-                item["title"] for item in application.get_subtasks(parent_id, table)
-            ]
-        else:
-            children = [item["title"] for item in application.list_tasks(table=table)]
-        if name in children:
-            display_error_message("Task with same name already exists on this level.")
-            return
-
-    if priority:
-        current_task["priority"] = priority
-    if label:
-        current_task["label"] = label
+def filters(today, week, when):
+    if sum((today, week, when is not None)) > 1:
+        raise click.UsageError("Choose one date option.")
+    now = date.today()
     if week:
-        current_task["deadline"] = "week"
-    elif today:
-        current_task["deadline"] = "today"
-    elif deadline:
+        return week_bounds(now)
+    if today or when is not None:
+        day = now if today else parse_date(when, now)
+        return day, day
+    return None
 
-        deadline = check_if_relative_deadline(deadline)
-        if deadline is False:
-            return
 
-        err = convert_time_to_epoch(deadline)
-        if type(err) == str:
-            display_error_message(err)
-            click.echo('Example: "01/01/2020"')
-            return
-        current_task["deadline"] = deadline
+def statuses(inprogress, completed, pending):
+    return [
+        s
+        for s, enabled in (
+            (Status.ACTIVE, inprogress),
+            (Status.DONE, completed),
+            (Status.PENDING, pending),
+        )
+        if enabled
+    ]
 
-    if subtasks:
-        task_list = application.get_subtasks_recursive(current_task, table)
-        if task_list:
-            temp = current_task.copy()
-            temp["parent_id"] = -1
-            # For subtasks, the parent of the parent node is irrelevant
-            # Parent_id cannot be -1, therefore functions ahead can recognize this node as root.
-            task_list.append(temp)
-            print_tasks(
-                tasks=task_list,
-                plain=ctx.obj["config"]["unicode"] is False,
-                subtasks=subtasks,
-                table_name=table,
+
+def output_tasks(tasks, table, output, path, tree, root_id=None):
+    if path is not None and path.name != "-":
+        destination = Path(path.name).resolve()
+        directory = data_paths()[0].parent.resolve()
+        if destination.parent == directory and (
+            destination.name in ("config.json", "test_config.json")
+            or destination.name.startswith(("data.db", "test.db"))
+        ):
+            raise click.UsageError(
+                "Choose an export path outside Devcord's data files."
             )
-            return
-
-    elif desc:
-        description = "No given description"
-        if current_task["description"]:
-            description = current_task["description"]
-        current_task["description"] = click.edit(description)
-
-    application.update_task(current_task, table)
-
-    if delete:
-        application.handle_delete(current_task, table=table)
-        update_config(config_path, ctx.obj["config"])
+    # Keep the JSON contract independent of presentation, including the
+    # database order, list-local IDs, absolute dates and integer minutes.
+    if output == "json":
+        records = []
+        for task in tasks:
+            item = asdict(task)
+            item["status"] = task.status.value
+            item["deadline"] = (
+                task.deadline.strftime("%d-%m-%Y") if task.deadline else None
+            )
+            records.append(item)
+        click.echo(json.dumps(records, ensure_ascii=False, indent=2), file=path)
         return
-
-
-@cli.command()
-@click.pass_context
-@click.option("-l", "--list", is_flag=True, help="List all the tables")
-@click.option("-a", "--add", help="Add a new table", type=str)
-@click.option("-sl", "--select", help="Select a table", type=str)
-@click.option("-dl", "--delete", help="Delete a table", type=str)
-@click.option("-n", "--name", help="Change the name of the table", type=str)
-def tables(ctx, list=None, add=None, select=None, delete=None, name=None):
-    """
-    Use multiple tables for segregating your tasks.
-    """
-    if list:
-        table_list = application.list_tables()
-        print_tables(table_list, ctx.obj["config"].get("current_table", DEFAULT_TABLE))
-
-    elif add:
-        exists, add = check_table_exists(add)
-        if exists:
-            display_error_message("Table already exists.")
-            return
-
-        ok = application.add_table(add)
-
-        if ok:
+    if not tasks:
+        click.echo("Info: No tasks found.", file=path)
+        return
+    if output == "text" and not tree:
+        for task in tasks:
+            deadline = task.deadline.strftime("%d-%m-%Y") if task.deadline else None
             click.echo(
-                click.style(
-                    "Success: ",
-                    fg="green",
-                )
-                + "Table stored as "
-                + add,
+                f"Title: {task.title}\n- Description: {task.description}\n"
+                f"- Deadline: {deadline}\n- Time Spent: {task.time_spent}m",
+                file=path,
             )
+        return
+    from app.views import print_tasks
 
-    elif select:
-        exists, select = check_table_exists(select)
-        if not exists:
-            display_error_message("Table does not exist.")
-            return
-
-        ctx.obj["config"]["current_table"] = select
-        update_config(config_path, ctx.obj["config"])
-
-        click.echo(
-            click.style(
-                "Success: ",
-                fg="green",
-            )
-            + "Table selected "
-            + select,
+    view = "tree" if tree else output or os.getenv("DEVCORD_VIEW") or "grouped"
+    if not tree and view not in ("grouped", "compact", "table", "agenda"):
+        raise click.UsageError(
+            "DEVCORD_VIEW must be grouped, compact, table or agenda."
         )
-
-    elif delete:
-        exists, delete = check_table_exists(delete)
-        if not exists:
-            display_error_message("Table does not exist.")
-            return
-        if application.list_tables() == 1:
-            display_error_message("Cannot delete the only table.")
-            return
-
-        if ctx.obj["config"].get("current_table", DEFAULT_TABLE) == delete:
-            display_error_message("Cannot delete curently selected table.")
-            return
-        ok = application.delete_table(delete)
-
-        if ok:
-            click.echo(
-                click.style(
-                    "Success: ",
-                    fg="green",
-                )
-                + "Table deleted: "
-                + delete,
-            )
-
-    elif name:
-        exists, name = check_table_exists(name)
-        if not exists:
-            display_error_message("Table does not exist.")
-            return
-
-        new_name = click.prompt(
-            "Enter new name for the table",
-            default=name,
-            show_default=False,
-        )
-
-        ok = application.rename_table(name, new_name)
-
-        if ok:
-            if name == ctx.obj["config"]["current_table"]:
-                ctx.obj.config["current_table"] = new_name
-                update_config(config_path, ctx.obj.config)
-            click.echo(
-                click.style(
-                    "Success: ",
-                    fg="green",
-                )
-                + "Table renamed from "
-                + click.style(name, fg="yellow")
-                + " to: "
-                + click.style(new_name, fg="yellow"),
-            )
+    progress = {}
+    if not tree and any(t.subtasks for t in tasks):
+        progress = application.child_progress(connection(), table)
+    print_tasks(tasks, path, table, view, progress, root_id)
 
 
+target_option = click.option("-tb", "--table", help="Use a specific list.")
+
+
+def task_options(func):
+    for option in (
+        click.option("-d", "--desc", is_flag=True, help="Edit description."),
+        click.option("-p", "--priority", type=click.IntRange(0, 5)),
+        click.option("-lb", "--label"),
+        click.option("-t", "--today", is_flag=True),
+        click.option("-w", "--week", is_flag=True),
+        click.option(
+            "-dt", "-dd", "--date", "--deadline", "--due", "when", metavar="DATE"
+        ),
+        click.option("-i", "--inprogress", is_flag=True),
+        click.option("-c", "--completed", is_flag=True),
+        click.option("-pd", "--pending", is_flag=True),
+    ):
+        func = option(func)
+    return func
+
+
+def listing_options(func):
+    # Keep the existing --table NAME for scripts. A bare --table selects
+    # the layout, so -tb NAME can still target another list in that view.
+    func = click.option("-tb", "table", metavar="NAME", help="Use a specific list.")(
+        func
+    )
+    func = click.option(
+        "--table",
+        "table_arg",
+        is_flag=False,
+        flag_value="",
+        default=None,
+        metavar="[NAME]",
+        help="Show the table view, or select list NAME if given.",
+    )(func)
+    func = click.option(
+        "--grouped", is_flag=True, help="Group tasks by status (default)."
+    )(func)
+    func = click.option("--compact", is_flag=True, help="Show a borderless list.")(func)
+    func = click.option("--agenda", is_flag=True, help="Group tasks by deadline.")(func)
+    func = click.option("-o", "--output", type=click.Choice(["text", "json", "table"]))(
+        func
+    )
+    func = click.option("--json", "as_json", is_flag=True)(func)
+    func = click.option("--path", type=click.File("w", encoding="utf-8", atomic=True))(
+        func
+    )
+    return func
+
+
+# Keep the original tasks and task commands for backward compatibility with
+# scripts and Polybar. The newer commands also invoke these handlers directly.
 @cli.command()
-@click.pass_context
-@click.option(
-    "--sync",
-    is_flag=True,
-    help="Sync with your tasks on Jira",
-)
-@click.option(
-    "--token",
-    is_flag=True,
-    help="Set private API token",
-)
-@click.option(
-    "--url",
-    is_flag=True,
-    help="Set organization Jira url",
-)
-@click.option(
-    "--email",
-    is_flag=True,
-    help="Set oraganization email",
-)
-def jira(ctx, sync=False, token=False, url=False, email=False):
+@click.option("-l", "--list", "listing", is_flag=True)
+@click.option("-a", "--add")
+@click.option("-st", "--subtask", "--subtasks", is_flag=True)
+@click.option("--parent-id", type=int)
+@listing_options
+@task_options
+def tasks(
+    listing,
+    add,
+    subtask,
+    parent_id,
+    output,
+    as_json,
+    path,
+    table,
+    table_arg,
+    grouped,
+    compact,
+    agenda,
+    desc,
+    priority,
+    label,
+    today,
+    week,
+    when,
+    inprogress,
+    completed,
+    pending,
+):
+    """Add or list tasks (kept for backward compatibility).
+
+    For new workflows, use devcord add or devcord list.
+    Dates accept DD/MM/YYYY, ISO dates and offsets like +3.
     """
-    Import your work from Jira
-    """
-    set_jira_config(ctx.obj["config"])
-
-    if token:
-        set_token()
-
-    if url:
-        set_organization_url(ctx.obj["config"])
-
-    if email:
-        set_organization_email(ctx.obj["config"])
-
-    if sync:
-        exists, _ = check_table_exists("jira")
-        if not exists:
-            application.add_table("jira")
-
-        update_issues(
-            ctx.obj["config"]["jira"]["url"],
-            ctx.obj["config"]["jira"]["email"],
-            "jira",
-        )
-        click.echo("Issues synced")
-
-
-@cli.command()
-@click.pass_context
-def legend(ctx):
-    """
-    Show the legend for all special characters
-    """
-    if ctx.obj["config"]["unicode"]:
-        print_legend()
+    if listing == (add is not None):
+        raise click.UsageError("Specify either --list or --add.")
+    dates = filters(today, week, when)
+    states = statuses(inprogress, completed, pending)
+    db = connection()
+    table = selected(db, table_arg or table)
+    if as_json or output == "json":
+        output = "json"
     else:
-        click.echo(
-            click.style(
-                "Info: Unicode is disabled, legend not required",
-                fg="yellow",
-            ),
-        )
-
-
-@cli.command()
-@click.pass_context
-@click.option("--migrate", is_flag=True, help="Migrate database")
-def init(ctx, migrate=False):
-    """
-    Run after every install
-    """
-    if migrate:
-        update_version(ctx.obj["config"])
-
-
-@cli.command()
-@click.pass_context
-@click.option("-st", "--start", is_flag=True, help="Start a session for a task")
-@click.option("-ed", "--end", is_flag=True, help="End the current session")
-@click.option("-l", "--list", is_flag=True, help="List all the sessions")
-@click.option("-sl", "--select", is_flag=True, help="Select a session to view")
-@click.option("-fl", "--filter", is_flag=True, help="Filter sessions by task")
-@click.option("-dl", "--delete", is_flag=True, help="Delete a session")
-def session(ctx, start, end, list, select, filter, delete):
-    """
-    Manage sessions for tasks.
-    """
-    table = ctx.obj["config"].get("current_table", DEFAULT_TABLE)
-    current_task = None
-    if filter:
-        current_task = lister(table=table)
-        if current_task == {}:
-            return
-        if current_task is None:
-            display_error_message("No tasks available to start a session.")
-            return
-
-    if start:
-        if not current_task:
-            current_task = lister(table=table)
-        if current_task == {}:
-            return
-        if current_task is None:
-            display_error_message("No tasks available to start a session.")
-            return
-
-        session_data = ctx.obj["config"].get("session_data", {})
-        session_data = application.start_session(
-            current_task["id"],
+        choices = {
+            view
+            for view, enabled in (
+                ("table", table_arg == ""),
+                ("compact", compact),
+                ("agenda", agenda),
+                ("grouped", grouped),
+            )
+            if enabled
+        }
+        if output:
+            choices.add(output)
+        if len(choices) > 1:
+            raise click.UsageError("Choose one task list view.")
+        output = next(iter(choices), None)
+    if listing:
+        if parent_id is not None or desc:
+            raise click.UsageError("--parent-id and --desc require --add.")
+        items = application.list_tasks(
+            db,
             table,
-            session_data,
+            priority=priority,
+            label=label,
+            dates=dates,
+            statuses=states,
+            subtasks=subtask,
         )
-        if session_data is not None:
-            ctx.obj["config"]["session_data"] = session_data
-            update_config(config_path, config=ctx.obj["config"])
-            click.echo(
-                click.style(
-                    f"Session started for task: {current_task['title']}",
-                    fg="green",
-                ),
-            )
-            os._exit(0)
-        else:
-            display_error_message("Could not start session.")
+        output_tasks(items, table, output, path, subtask)
+        return
+    if len(states) > 1 or output or path:
+        raise click.UsageError("Add takes a single status and no output options.")
+    if subtask and parent_id is None:
+        parent_id = choose(db, table)
+    application.add_task(
+        db,
+        table,
+        add,
+        parent_id=parent_id,
+        description=click.edit() if desc else None,
+        priority=priority or 0,
+        label=label,
+        deadline=dates[1] if dates else None,
+        status=states[0] if states else Status.PENDING,
+    )
 
-        # code to handle else
-    elif end:
-        session_data = ctx.obj["config"].get("session_data", {})
-        session_data = application.end_session(session_data)
-        ctx.obj["config"]["session_data"] = session_data
 
-    elif list:
-        sessions = application.list_sessions(
-            table=table,
-            task_id=current_task["id"] if filter else None,
+@cli.command()
+@click.option("-id", "--task-id", type=int)
+@click.option("-n", "--name")
+@click.option("-tm", "--time", "minutes", type=int, help="Add minutes to time spent.")
+@click.option("-ar", "--archive", is_flag=True, help="Pick from completed tasks.")
+@click.option("-dl", "--delete", is_flag=True)
+@click.option("-st", "--subtasks", is_flag=True)
+@target_option
+@task_options
+def task(
+    task_id,
+    name,
+    minutes,
+    archive,
+    delete,
+    subtasks,
+    table,
+    desc,
+    priority,
+    label,
+    today,
+    week,
+    when,
+    inprogress,
+    completed,
+    pending,
+):
+    """Edit a task (kept for backward compatibility).
+
+    Use devcord edit for the interactive edit menu.
+    This command lets you pick a task or pass --task-id to skip the picker.
+    """
+    dates = filters(today, week, when)
+    states = statuses(inprogress, completed, pending)
+    editing = bool(
+        states
+        or dates
+        or desc
+        or any(x is not None for x in (name, priority, label, minutes))
+    )
+    if sum((editing, delete, subtasks)) != 1 or len(states) > 1:
+        raise click.UsageError(
+            "Choose edits, --delete or --subtasks, with at most one status."
         )
-        if sessions:
-            print_sessions(sessions)
-        else:
-            click.echo(
-                click.style(
-                    "Info: No sessions found.",
-                    fg="yellow",
-                ),
-            )
-    elif select:
-        session = session_lister(
-            table=table,
-            task_id=current_task["id"] if filter else None,
-        )
-        if session == {}:
-            return
-        if session is None:
-            display_error_message("No session exists.")
-            return
+    db = connection()
+    table = selected(db, table)
+    if task_id is None:
+        task_id = choose(db, table, archive)
+    if subtasks:
+        items = application.list_tasks(db, table, root=task_id)
+        if not items:
+            raise ValueError("Task does not exist.")
+        output_tasks(items, table, None, None, True, root_id=task_id)
+        return
+    description = None
+    if desc:
+        current = application.get_task(db, database.list_id(db, table), task_id)
+        description = click.edit(current.description or "")
+    application.edit_task(
+        db,
+        table,
+        task_id,
+        title=name,
+        description=description,
+        priority=priority,
+        label=label,
+        deadline=dates[1] if dates else None,
+        status=states[0] if states else None,
+        minutes=minutes or 0,
+        delete=delete,
+    )
 
-        session_data = application.get_session_data(session_id=session["id"])
-        if session_data is None:
-            display_error_message("No session data exists.")
-            return
-        session_data["title"] = session["title"]
-        print_session_data(session_data)
 
-    elif delete:
-        session = session_lister(
-            table=table,
-            task_id=current_task["id"] if filter else None,
-        )
-        if session == {}:
-            return
-        if session is None:
-            display_error_message("No session exists.")
-            return
+@cli.command()
+@click.option("-l", "--list", "listing", is_flag=True)
+@click.option("-a", "--add")
+@click.option("-sl", "--select")
+@click.option("-dl", "--delete")
+@click.option("-n", "--name")
+@click.option("--new-name")
+def tables(listing, add, select, delete, name, new_name):
+    """Manage task lists."""
+    actions = {"add": add, "select": select, "delete": delete, "rename": name}
+    chosen = [(k, v) for k, v in actions.items() if v is not None]
+    if len(chosen) + listing != 1 or (new_name is not None and name is None):
+        raise click.UsageError("Choose one list action.")
+    db = connection()
+    if listing:
+        from app.console import print_tables
 
-        application.delete_session(session_id=session["id"])
-        click.echo(
-            click.style(
-                f"Session {session['title']} deleted successfully.",
-                fg="green",
-            ),
-        )
+        print_tables(database.list_names(db), database.current_list(db))
+        return
+    action, value = chosen[0]
+    value = list_name(value)
+    if action == "rename":
+        if new_name is None:
+            new_name = click.prompt("Enter new name for the table", default=value)
+        new_name = list_name(new_name)
+    database.change_list(db, action, value, new_name)
+    messages = {
+        "add": "stored as",
+        "select": "selected",
+        "delete": "deleted",
+        "rename": "renamed to",
+    }
+    click.echo(f"Success: Table {messages[action]} {new_name or value}")
 
-    else:
-        display_error_message("Please specify an action (--start or --end).")
+
+@cli.command()
+def legend():
+    """Show the priority and property legend."""
+    from app.console import print_legend
+
+    print_legend()
+
+
+@cli.command()
+@click.option(
+    "--migrate",
+    is_flag=True,
+    help="Accepted for compatibility. Upgrades are automatic.",
+)
+def init(migrate):
+    """Initialize or upgrade the database."""
+    connection()
+
+
+@cli.command()
+@click.argument("title")
+@click.option("--parent-id", type=int)
+@click.option("-st", "--subtask", is_flag=True)
+@target_option
+@task_options
+@click.pass_context
+def add(ctx, title, **options):
+    """Create a task."""
+    ctx.invoke(tasks, add=title, **options)
+
+
+def listing_command(command):
+    @cli.command(
+        name=command, help=f"List {command if command != 'list' else 'open'} tasks."
+    )
+    @task_options
+    @listing_options
+    @click.option("-st", "--subtask", "--subtasks", is_flag=True)
+    @click.pass_context
+    def show(ctx, **options):
+        if command != "list":
+            options[command] = True
+        ctx.invoke(tasks, listing=True, **options)
+
+
+for command in ("list", "today", "week"):
+    listing_command(command)
+
+
+@cli.command()
+@click.argument("task_id", type=int, required=False)
+@click.option("-n", "--name")
+@click.option("-tm", "--time", "minutes", type=int, help="Add minutes to time spent.")
+@click.option("-ar", "--archive", is_flag=True, help="Pick from completed tasks.")
+@target_option
+@task_options
+@click.pass_context
+def edit(ctx, task_id, table, archive, **options):
+    """Browse and edit tasks with keyboard shortcuts.
+
+    Use / to search, Space for details and ? for all shortcuts. Enter starts,
+    completes or reopens the highlighted task. Use --archive to reopen tasks.
+    An explicit edit option applies once to the chosen task or supplied ID.
+    """
+    if not any(
+        ctx.get_parameter_source(key) == click.core.ParameterSource.COMMANDLINE
+        for key in options
+    ):
+        from app.picker import edit_tasks
+
+        db = connection()
+        return edit_tasks(db, selected(db, table), task_id, archive)
+    ctx.invoke(task, task_id=task_id, table=table, archive=archive, **options)
+
+
+def action_command(command, flag):
+    @cli.command(name=command, help=f"Pick a task to {command}, or supply its ID.")
+    @click.argument("task_id", type=int, required=False)
+    @click.option("-tb", "--table")
+    @click.pass_context
+    def apply(ctx, task_id, table):
+        ctx.invoke(task, task_id=task_id, table=table, **{flag: True})
+
+
+for command, flag in (
+    ("done", "completed"),
+    ("start", "inprogress"),
+    ("delete", "delete"),
+):
+    action_command(command, flag)
+
+
+@cli.group(invoke_without_command=True)
+@click.pass_context
+def lists(ctx):
+    """Show or manage task lists."""
+    if ctx.invoked_subcommand is None:
+        ctx.invoke(tables, listing=True)
+
+
+def list_command(command, flag):
+    @lists.command(name=command)
+    @click.argument("value")
+    @click.pass_context
+    def change(ctx, value):
+        ctx.invoke(tables, **{flag: value})
+
+
+for command, flag in (("create", "add"), ("use", "select"), ("delete", "delete")):
+    list_command(command, flag)
+
+
+@lists.command()
+@click.argument("name")
+@click.argument("new_name")
+@click.pass_context
+def rename(ctx, name, new_name):
+    ctx.invoke(tables, name=name, new_name=new_name)

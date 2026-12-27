@@ -1,122 +1,166 @@
 # Devcord
 
-Devcord is a CLI tool designed to help you quickly manage your tasks as well as
-help you monitor your time usage. Along with all the essential to-do list functionalities, Devcord allows you to select a task and start a session on it.
+Devcord is an offline task manager for Python 3.10+. It stores tasks in SQLite
+under `~/.devcord/data.db`. It needs no account, network access or background service.
 
-During a session, your time-spent on each of your activity is monitored for you to view later. This is useful for people who want to find out where their time is spent.
+## Install this branch
 
-None of the data is stored on any server, it is all stored locally on your machine.
+From the checkout in a virtual environment, run `python -m pip install .`.
+Run `devcord --help` for commands or `devcord task --help` for editing options.
 
+## Quick start
 
-# Installation
-
-Install Devcord using pip  
-``` bash 
-pip install --upgrade special-octo-robot
-``` 
-
-# Post Installation
-
-To avoid typing devcord repetitively, register an alias in your shell configuration file.
-
-Register an alias for tasks            
-``` bash 
-alias tasks = "devcord tasks"          
-alias task  = "devcord task"
+```sh
+devcord add "Prepare release" --today -p 4 --label work
+devcord list
+devcord add "Run tests" --subtask
+devcord list --subtasks
+devcord edit
+devcord start
+devcord edit --deadline +2
+devcord done
+devcord list --completed --json
 ```
 
-# Usage
+Run `devcord edit` to browse open tasks. Highlight a task and press Space to
+inspect it, Enter to start it, or `?` to see the shortcuts. Use
+`devcord edit --archive` to find a completed task and press Enter to reopen it.
 
-## For adding tasks
+## Command reference
 
-| Description                                 | Command                                  |
-|:--------------------------------------------|:------------------------------------------|
-| Add a simple task                               | `devcord tasks -a "task name"`<br/> `devcord tasks --add "task name"`                                      |
-| Add a task with a description <br/> (Opens scrollable text box to enter description)| `devcord tasks -a "task name" -d` <br /> `devcord tasks --add "task name" --desc`                          |
-| Add a task with a due date                      | `devcord tasks -a "task name" -dt "dd/mm/yyyy"`<br /> `devcord tasks --add "task name" --due "dd/mm/yyyy"` |
-| Add a task to be completed by today             | `devcord tasks -a "task name" -t`<br /> `devcord tasks --add "task name" --today`                          |
-| Add a task to be completed within the current week | `devcord tasks -a "task name" -w` <br /> `devcord tasks --add "task name" --week`                       |
-| Add a task with priority (1-5)                  | `devcord tasks -a "task name" -p 3`  <br /> `devcord tasks --add "task name" --priority 3`                 |
-| Add a task with labels                          | `devcord tasks -a "task name" -lb "label"` <br /> `devcord tasks --add "task name" --label "label"`        |
-| Add a subtask                                   | `devcord tasks -a "task name" -st`<br /> `devcord tasks --add "task name" --subtask`                       |
+| Action | Short form | Original syntax |
+|---|---|---|
+| Add | `devcord add "Read"` | `devcord tasks -a "Read"` |
+| Show open tasks | `devcord list` | `devcord tasks -l` |
+| Filter by date | `devcord today`, `devcord week` | `devcord tasks -l -t`, `devcord tasks -l -w` |
+| Start | `devcord start` | `devcord task -i` |
+| Complete | `devcord done` | `devcord task -c` |
+| Delete | `devcord delete` | `devcord task -dl` |
+| Rename | `devcord edit -n "Write"` | `devcord task -n "Write"` |
+| Show lists | `devcord lists` | `devcord tables -l` |
+| Create list | `devcord lists create work` | `devcord tables -a work` |
+| Select list | `devcord lists use work` | `devcord tables -sl work` |
+| Rename list | `devcord lists rename work office` | `devcord tables -n work` |
+| Remove inactive list and its tasks | `devcord lists delete office` | `devcord tables -dl office` |
 
-## For listing tasks
+Pass `-tb NAME` to work in another list without selecting it. Spaces in new
+list names become underscores. Use `-d` to edit a description in your editor.
+Use `-p 0` to clear a priority, or choose 1 through 5. See `devcord legend`.
 
-By default, in-progress and pending tasks are listed, with in-progress first followed by pending tasks and completed tasks are skipped.
+### Task list views
 
+| Command | Layout |
+|---|---|
+| `devcord list` | Group by status, with in-progress tasks first |
+| `devcord list --compact` | One line per task, with long titles shortened to fit a narrow terminal |
+| `devcord list --agenda` | Group by deadline, from overdue through unscheduled |
+| `devcord list --table` | Traditional table with priority, status, deadline and time |
+| `devcord list -st` | Task tree, omitting empty metadata |
+| `devcord list --json` | Flat array for i3, Polybar and scripts |
 
-| Description                                      | Command                                  |
-|:-------------------------------------------------|:------------------------------------------|
-| Simple List tasks                  | `devcord tasks l`<br/> `devcord tasks --list` &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;|
-|List tasks with subtasks	                        |`devcord tasks -l -st` <br/> `devcord tasks --list --subtasks`|
-| List tasks by priority                          | `devcord tasks -l -p 3` <br/>`devcord tasks --list --priority 3`               |
-| List tasks by label                             | `devcord tasks -l -lb "label"` <br/> `devcord tasks --list --label "label"`    |
-| List tasks due today                            | `devcord tasks -l -t` <br/>`devcord tasks --list --today`                      |
-| List tasks due in the current week              | `devcord tasks -l -w` <br/> `devcord tasks --list --week`                      |
-| List tasks by status                            | `devcord tasks -l -i`<br/>  `devcord tasks --list --completed` <br/> `devcord tasks -l --pending`|
-| Specify output format as JSON                   | `devcord tasks -l -o json` <br/> `devcord tasks --list --output text`               |
-| Specify output file path                        | `devcord tasks -l --path "path/to/file"` |
+Use the same views with `today`, `week` and `tasks -l`. A bare `--table` shows
+the table layout. The existing `--table Lab` still selects the Lab list.
+Combine them with `devcord list -tb Lab --table` or `devcord list --table Lab -o table`.
 
+The header counts the displayed tasks and their recorded time. Child tasks
+do not contribute to parent time. A badge such as `1/3` counts completed
+direct subtasks out of all direct subtasks, including those hidden by filters.
+The priority color and description marker are explained in `devcord legend`.
+Narrow terminals hide less important columns to leave room for titles.
 
-## For managing tasks
+To change your default, set `DEVCORD_VIEW` to `grouped`, `compact`, `table` or
+`agenda` in your shell. For example, use `export DEVCORD_VIEW=compact` in an i3
+terminal. A view flag overrides that setting. Use `--grouped` to return to
+status groups for one command. `-st` selects the tree for human-readable
+output. JSON always preserves the original order, IDs, dates and minutes,
+regardless of view or terminal width.
 
-Pass the keyword to perform the required action on a task. The command will launch an interactive terminal UI menu where you can navigate through the task tree, or search for a task instantly by typing. The action will be performed on the selected task.
+### Dates and filters
 
-| Description                                      | Command                                  |
-|:-------------------------------------------------|:------------------------------------------|
-| View task description <br/> (Opens a scrollable text box with description)| `devcord task -d` <br/>`devcord task --desc` &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;                      |
-| Show subtasks                                   | `devcord task -st`<br/> `devcord task --subtasks`                                   |
-| Mark task as in-progress                        | `devcord task -i`<br/> `devcord task --inprogress`                                  |
-| Mark task as complete                           | `devcord task -c` <br/>`devcord task --completed`                                   |
-| Mark task as pending                            | `devcord task -pd`<br/> `devcord task --pending`                                    |
-| Set deadline to this week                       | `devcord task -w` <br/>`devcord task --week`                                        |  
-| Set deadline to today                           | `devcord task -t` <br/>`devcord task --today`                                       |
-| Delete task                                     | `devcord task -dl`<br/> `devcord task --delete`                                     |
-| Modify task title                               | `devcord task -n "new title"` <br/>`devcord task --name "new title"`                |
-| Modify task priority                            | `devcord task -p 3`<br/>  `devcord task --priority 3`                               |
-| Modify task deadline                            | `devcord task -dd "dd/mm/yyyy"` <br/>`devcord task --deadline "dd/mm/yyyy"`         |
-| Modify task labels                              | `devcord task -lb "label"` <br/>`devcord task --label "label"`                      |
-| Modify Completed Task         | `devcord task -ar -n "new title"` <br/>`devcord task --archive --name "new title"`  |
-| Perform action headlessly by Task ID            | `devcord task -c -id <ID>` <br/>`devcord task --completed --task-id <ID>`           |
+- Use `--date 31/12/2026`, `--deadline 2026-12-31` or a signed offset like `-dt +3`.
+- When adding or editing, `--today` and `--week` set the deadline to today or Sunday.
+  When listing, weeks run Monday through Sunday.
+- Filter by `-lb LABEL`, `-p PRIORITY`, `-i` (in progress), `-pd` (pending)
+  and `-c` (completed). Date filters use the completion date for completed
+  tasks and the deadline for open tasks.
+- Use `-st` to include subtasks or `devcord task -st` to pick a task and view its subtree.
 
+### Time spent
 
-## For managing tables
+Press `t` in `devcord edit` or run `devcord task -tm 5` and pick
+a task. Minutes accumulate. Use a negative number to correct an entry.
+No background session tracker runs. The human-readable list shows minutes
+without task IDs.
 
-Tables allow you to segregate your tasks into different lists (e.g. personal, work, etc.).
+Polybar and agents can use JSON output and task IDs to skip the picker.
 
-| Description                                      | Command                                  |
-|:-------------------------------------------------|:------------------------------------------|
-| List all tables                                 | `devcord tables -l` <br/> `devcord tables --list` |
-| Add a new table                                 | `devcord tables -a "table_name"` <br/> `devcord tables --add "table_name"` |
-| Select an active table                          | `devcord tables -sl "table_name"` <br/> `devcord tables --select "table_name"` |
-| Rename a table                                  | `devcord tables -n "table_name"` <br/> `devcord tables --name "table_name"` |
-| Delete a table                                  | `devcord tables -dl "table_name"` <br/> `devcord tables --delete "table_name"` |
+```sh
+devcord tasks -l -i -st -tb Lab -o json
+devcord task -tb Lab -id 42 -tm 5
+```
 
-## For managing sessions
+The JSON includes the list-local `id` and integer `time_spent` in minutes.
+The second command adds five minutes to task 42 in Lab. The equivalent long
+options are `--table Lab --task-id 42 --time 5`.
 
-Sessions allow you to track time spent on specific tasks.
+### Interactive editing
 
-| Description                                      | Command                                  |
-|:-------------------------------------------------|:------------------------------------------|
-| Start a session for a task                      | `devcord session -st` <br/> `devcord session --start` |
-| End the current session                         | `devcord session -ed` <br/> `devcord session --end` |
-| List all sessions                               | `devcord session -l` <br/> `devcord session --list` |
-| Filter sessions by task                         | `devcord session -fl` <br/> `devcord session --filter` |
-| View details of a specific session              | `devcord session -sl` <br/> `devcord session --select` |
-| Delete a session                                | `devcord session -dl` <br/> `devcord session --delete` |
+`devcord edit` keeps the picker open as you work. Each change saves immediately.
+The highlight follows the task when it moves in the list. Completing or deleting
+a task also affects **all its descendants**. Reopening a task only reopens that task.
 
-## Jira Integration
+| Key | Action |
+|---|---|
+| ↑ ↓ or `k` `j` | Move between tasks |
+| → ← or `l` `h` | Open subtasks or return to the parent |
+| `/` | Search titles across all levels, including partial matches such as `wt` for “Write tests” |
+| Space | Open or close scrollable task details |
+| Enter | Start a pending task, complete an active task, or reopen a completed task as pending |
+| `i`, `c`, `p` | Set in progress, completed, or pending directly |
+| `n`, `e`, `b` | Edit title, description, or label |
+| `d` | Preview and set a deadline, or leave blank to clear it |
+| `r` then `0`–`5` | Set priority immediately |
+| `t` | Add or subtract minutes |
+| `x` | Review deletion and confirm with `y` or cancel with `n` |
+| `?` | Show shortcuts |
+| Esc | Cancel the current input, close a popup, or leave the picker |
+| `q` | Quit while browsing |
 
-With Jira integration you can view all your issues on devcord itself and sync
-them as when required with a single command. On your first use instead of the following commands,
-you'd be asked to set up your configuration for Jira.
+In search, use ↑ ↓ to highlight a result. Enter focuses it without changing
+its status. Esc restores your previous position. While typing in a popup,
+press Enter to save, Esc to cancel, or Ctrl-J for a new line in a description.
+Ctrl-U clears the text before the cursor on the current line.
 
-| Description                                      | Command                                  |
-|:-------------------------------------------------|:------------------------------------------|
-| Sync tasks with Jira                            | `devcord jira --sync`&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;|
-| Set organization URL for Jira                   | `devcord jira --url`                     |
-| Set organization email for Jira                 | `devcord jira --email`                   |
-| Set Jira access token                           | `devcord jira --token`                   |
+The deadline popup accepts the usual dates and offsets plus `today`, `tomorrow`
+and weekday names. A weekday means its next occurrence, even if today is
+that weekday.
 
-## Miscellaneous
+### Single actions and scripts
 
+Commands such as `devcord edit -p 3`, `devcord task -d`, `devcord start` and
+`devcord add "Child" -st` still let you pick once and exit. Type a title to
+search, press Enter to select, or Esc to cancel. Use `-ar` with `edit` or
+`task` to pick from completed tasks.
+
+For scripts, pass a list-local ID to skip the picker, for example
+`devcord edit 1 -p 3`, `devcord task -id 1 -c` or `devcord add "Child" --parent-id 1`.
+
+Use `devcord list --json` or `devcord tasks -l -o json` for a flat array with
+parent IDs, nulls for missing values and dates in DD-MM-YYYY format. Empty lists
+return `[]`. Use `-o text` for plain text and `--path FILE` to write an export.
+Errors go to standard error with a nonzero exit code.
+
+## Development
+
+```sh
+python -m venv .venv
+. .venv/bin/activate
+python -m pip install -r dev-requirements.txt
+python -m pytest -q
+ruff check .
+ruff format --check .
+```
+
+Tests use disposable home directories. To manually try commands without
+touching the normal database, set `DEBUG=True` to use `~/.devcord/test.db`.
+CI also builds and tests the installed wheel outside the checkout.
