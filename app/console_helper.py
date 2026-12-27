@@ -11,12 +11,3 @@ def get_priority_color(priority):
         return "cyan"
     else:
         return "#FFFFFF"
-
-
-def get_status_color(status):
-    if status == "Completed":
-        return "#50C878"
-    elif status == "Pending":
-        return "bold red"
-    else:
-        return "#FFFFFF"

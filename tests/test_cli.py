@@ -196,11 +196,12 @@ def test_subtask_tree_layout(run):
         < full.index("Child")
         < full.index("Leaf")
     )
-    assert "Priority: 5 | None | Pending | work" in full
+    assert "Priority: 5 | Pending | work" in full
+    assert "None" not in full and "0m" not in full
     assert "#" not in full
     lines = full.splitlines()
     assert all(
-        "Priority:" in lines[i + 1]
+        "Pending" in lines[i + 1]
         for i, line in enumerate(lines)
         if line.endswith(("Parent", "Child", "Leaf"))
     )
@@ -225,7 +226,7 @@ def test_polybar_time_and_human_output(run, monkeypatch):
     assert json.loads(run("list", "--json").output)[0]["time_spent"] == 0
     row = json.loads(run("tasks", "-l", "-o", "json", "-tb", "Lab", "-i").output)[0]
     assert (row["id"], row["time_spent"], row["priority"]) == (1, 23, 4)
-    table = run("list", "-tb", "Lab").output
+    table = run("list", "-tb", "Lab", "--table").output
     assert "ID" not in table and "Time Spent" in table and "23m" in table
     assert "23m" in run("list", "-tb", "Lab", "-st").output
     assert "Time Spent: 23m" in run("list", "-tb", "Lab", "-o", "text").output

@@ -98,6 +98,34 @@ Pass `-tb NAME` to work in another list without selecting it. Spaces in new
 list names become underscores. Use `-d` to edit a description in your editor.
 Use `-p 0` to clear a priority, or choose 1 through 5. See `devcord legend`.
 
+### Task list views
+
+| Command | Layout |
+|---|---|
+| `devcord list` | Group by status, with in-progress tasks first |
+| `devcord list --compact` | One line per task, with long titles shortened to fit a narrow terminal |
+| `devcord list --agenda` | Group by deadline, from overdue through unscheduled |
+| `devcord list --table` | Traditional table with priority, status, deadline and time |
+| `devcord list -st` | Task tree, omitting empty metadata |
+| `devcord list --json` | Flat array for i3, Polybar and scripts |
+
+Use the same views with `today`, `week` and `tasks -l`. A bare `--table` shows
+the table layout. The existing `--table Lab` still selects the Lab list.
+Combine them with `devcord list -tb Lab --table` or `devcord list --table Lab -o table`.
+
+The header counts the displayed tasks and their recorded time. Child tasks
+do not contribute to parent time. A badge such as `1/3` counts completed
+direct subtasks out of all direct subtasks, including those hidden by filters.
+The priority color and description marker are explained in `devcord legend`.
+Narrow terminals hide less important columns to leave room for titles.
+
+To change your default, set `DEVCORD_VIEW` to `grouped`, `compact`, `table` or
+`agenda` in your shell. For example, use `export DEVCORD_VIEW=compact` in an i3
+terminal. A view flag overrides that setting. Use `--grouped` to return to
+status groups for one command. `-st` selects the tree for human-readable
+output. JSON always preserves the original order, IDs, dates and minutes,
+regardless of view or terminal width.
+
 ### Dates and filters
 
 - Use `--date 31/12/2026`, `--deadline 2026-12-31` or a signed offset like `-dt +3`.

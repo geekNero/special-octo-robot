@@ -57,6 +57,16 @@ def list_tasks(
     return [Task.from_row(row) for row in rows]
 
 
+def child_progress(db: sqlite3.Connection, table: str) -> dict[int, tuple[int, int]]:
+    """Count direct children across all statuses, including filtered-out tasks."""
+    rows = db.execute(
+        """SELECT parent_id, sum(status='Completed'), count(*)
+           FROM tasks WHERE list_id=? AND parent_id IS NOT NULL GROUP BY parent_id""",
+        (list_id(db, table),),
+    )
+    return {parent: (done, total) for parent, done, total in rows}
+
+
 def get_task(db, target: int, task_id: int) -> Task:
     row = db.execute(
         f"SELECT {FIELDS} FROM tasks t WHERE t.list_id=? AND t.id=?", (target, task_id)

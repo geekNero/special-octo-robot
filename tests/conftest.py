@@ -13,6 +13,7 @@ def isolated_home(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("USERPROFILE", str(tmp_path))
     monkeypatch.delenv("DEBUG", raising=False)
+    monkeypatch.delenv("DEVCORD_VIEW", raising=False)
 
 
 @pytest.fixture

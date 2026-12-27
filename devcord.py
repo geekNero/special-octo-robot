@@ -1,4 +1,5 @@
 import json
+import os
 import sqlite3
 from dataclasses import asdict
 from datetime import date
@@ -94,38 +95,49 @@ def output_tasks(tasks, table, output, path, tree, root_id=None):
             raise click.UsageError(
                 "Choose an export path outside Devcord's data files."
             )
-    records = []
-    for task in tasks:
-        item = asdict(task)
-        item["status"] = task.status.value
-        item["deadline"] = task.deadline.strftime("%d-%m-%Y") if task.deadline else None
-        records.append(item)
+    # Keep the JSON contract independent of presentation, including the
+    # database order, list-local IDs, absolute dates and integer minutes.
     if output == "json":
+        records = []
+        for task in tasks:
+            item = asdict(task)
+            item["status"] = task.status.value
+            item["deadline"] = (
+                task.deadline.strftime("%d-%m-%Y") if task.deadline else None
+            )
+            records.append(item)
         click.echo(json.dumps(records, ensure_ascii=False, indent=2), file=path)
         return
-    if not records:
+    if not tasks:
         click.echo("Info: No tasks found.", file=path)
         return
-    for item in records:
-        for key in ("deadline", "label", "description"):
-            if item[key] is None:
-                item[key] = "None"
     if output == "text" and not tree:
-        for item in records:
+        for task in tasks:
+            deadline = task.deadline.strftime("%d-%m-%Y") if task.deadline else None
             click.echo(
-                f"Title: {item['title']}\n- Description: {item['description']}\n"
-                f"- Deadline: {item['deadline']}\n- Time Spent: {item['time_spent']}m",
+                f"Title: {task.title}\n- Description: {task.description}\n"
+                f"- Deadline: {deadline}\n- Time Spent: {task.time_spent}m",
                 file=path,
             )
         return
-    from app.console import print_tasks
+    from app.views import print_tasks
 
-    print_tasks(records, path, table, tree, root_id)
+    view = "tree" if tree else output or os.getenv("DEVCORD_VIEW") or "grouped"
+    if not tree and view not in ("grouped", "compact", "table", "agenda"):
+        raise click.UsageError(
+            "DEVCORD_VIEW must be grouped, compact, table or agenda."
+        )
+    progress = {}
+    if not tree and any(t.subtasks for t in tasks):
+        progress = application.child_progress(connection(), table)
+    print_tasks(tasks, path, table, view, progress, root_id)
+
+
+target_option = click.option("-tb", "--table", help="Use a specific list.")
 
 
 def task_options(func):
     for option in (
-        click.option("-tb", "--table", help="Use a specific list."),
         click.option("-d", "--desc", is_flag=True, help="Edit description."),
         click.option("-p", "--priority", type=click.IntRange(0, 5)),
         click.option("-lb", "--label"),
@@ -143,6 +155,25 @@ def task_options(func):
 
 
 def listing_options(func):
+    # Keep the existing --table NAME for scripts. A bare --table selects
+    # the layout, so -tb NAME can still target another list in that view.
+    func = click.option("-tb", "table", metavar="NAME", help="Use a specific list.")(
+        func
+    )
+    func = click.option(
+        "--table",
+        "table_arg",
+        is_flag=False,
+        flag_value="",
+        default=None,
+        metavar="[NAME]",
+        help="Show the table view, or select list NAME if given.",
+    )(func)
+    func = click.option(
+        "--grouped", is_flag=True, help="Group tasks by status (default)."
+    )(func)
+    func = click.option("--compact", is_flag=True, help="Show a borderless list.")(func)
+    func = click.option("--agenda", is_flag=True, help="Group tasks by deadline.")(func)
     func = click.option("-o", "--output", type=click.Choice(["text", "json", "table"]))(
         func
     )
@@ -171,6 +202,10 @@ def tasks(
     as_json,
     path,
     table,
+    table_arg,
+    grouped,
+    compact,
+    agenda,
     desc,
     priority,
     label,
@@ -191,7 +226,25 @@ def tasks(
     dates = filters(today, week, when)
     states = statuses(inprogress, completed, pending)
     db = connection()
-    table = selected(db, table)
+    table = selected(db, table_arg or table)
+    if as_json or output == "json":
+        output = "json"
+    else:
+        choices = {
+            view
+            for view, enabled in (
+                ("table", table_arg == ""),
+                ("compact", compact),
+                ("agenda", agenda),
+                ("grouped", grouped),
+            )
+            if enabled
+        }
+        if output:
+            choices.add(output)
+        if len(choices) > 1:
+            raise click.UsageError("Choose one task list view.")
+        output = next(iter(choices), None)
     if listing:
         if parent_id is not None or desc:
             raise click.UsageError("--parent-id and --desc require --add.")
@@ -204,9 +257,9 @@ def tasks(
             statuses=states,
             subtasks=subtask,
         )
-        output_tasks(items, table, "json" if as_json else output, path, subtask)
+        output_tasks(items, table, output, path, subtask)
         return
-    if len(states) > 1 or output or as_json or path:
+    if len(states) > 1 or output or path:
         raise click.UsageError("Add takes a single status and no output options.")
     if subtask and parent_id is None:
         parent_id = choose(db, table)
@@ -230,6 +283,7 @@ def tasks(
 @click.option("-ar", "--archive", is_flag=True, help="Pick from completed tasks.")
 @click.option("-dl", "--delete", is_flag=True)
 @click.option("-st", "--subtasks", is_flag=True)
+@target_option
 @task_options
 def task(
     task_id,
@@ -353,6 +407,7 @@ def init(migrate):
 @click.argument("title")
 @click.option("--parent-id", type=int)
 @click.option("-st", "--subtask", is_flag=True)
+@target_option
 @task_options
 @click.pass_context
 def add(ctx, title, **options):
@@ -428,6 +483,7 @@ def edit_menu(db, table, task_id, archive):
 @click.option("-n", "--name")
 @click.option("-tm", "--time", "minutes", type=int, help="Add minutes to time spent.")
 @click.option("-ar", "--archive", is_flag=True, help="Pick from completed tasks.")
+@target_option
 @task_options
 @click.pass_context
 def edit(ctx, task_id, table, archive, **options):
