@@ -16,9 +16,9 @@ devcord list
 devcord add "Run tests" --subtask
 devcord list --subtasks
 devcord edit
-devcord start
+devcord edit -i
 devcord edit --deadline +2
-devcord done
+devcord edit -c
 devcord list --completed --json
 ```
 
@@ -32,10 +32,10 @@ inspect it, Enter to start it, or `?` to see the shortcuts. Use
 |---|---|---|
 | Add | `devcord add "Read"` | `devcord tasks -a "Read"` |
 | Show open tasks | `devcord list` | `devcord tasks -l` |
-| Filter by date | `devcord today`, `devcord week` | `devcord tasks -l -t`, `devcord tasks -l -w` |
-| Start | `devcord start` | `devcord task -i` |
-| Complete | `devcord done` | `devcord task -c` |
-| Delete | `devcord delete` | `devcord task -dl` |
+| Filter by date | `devcord list -t`, `devcord list -w` | `devcord tasks -l -t`, `devcord tasks -l -w` |
+| Start | `devcord edit -i` | `devcord task -i` |
+| Complete | `devcord edit -c` | `devcord task -c` |
+| Delete | `devcord edit` then `x` and `y` | `devcord task -dl` |
 | Rename | `devcord edit -n "Write"` | `devcord task -n "Write"` |
 | Show lists | `devcord lists` | `devcord tables -l` |
 | Create list | `devcord lists create work` | `devcord tables -a work` |
@@ -58,7 +58,7 @@ Use `-p 0` to clear a priority, or choose 1 through 5. See `devcord legend`.
 | `devcord list -st` | Task tree, omitting empty metadata |
 | `devcord list --json` | Flat array for i3, Polybar and scripts |
 
-Use the same views with `today`, `week` and `tasks -l`. A bare `--table` shows
+All views work with `list --today`, `list --week` and `tasks -l`. A bare `--table` shows
 the table layout. The existing `--table Lab` still selects the Lab list.
 Combine them with `devcord list -tb Lab --table` or `devcord list --table Lab -o table`.
 
@@ -137,7 +137,7 @@ that weekday.
 
 ### Single actions and scripts
 
-Commands such as `devcord edit -p 3`, `devcord task -d`, `devcord start` and
+Commands such as `devcord edit -p 3`, `devcord task -d`, `devcord edit -i` and
 `devcord add "Child" -st` still let you pick once and exit. Type a title to
 search, press Enter to select, or Esc to cancel. Use `-ar` with `edit` or
 `task` to pick from completed tasks.

@@ -116,11 +116,11 @@ def test_quick_picker_navigation_and_cancel(run, picker):
     run("add", "Child", "--parent-id", "1")
     run("add", "Second")
     picker("\x1b[C\r")
-    run("start")
+    run("edit", "-i")
     picker("\x1b[C\x1b[DSec\r")
     run("edit", "-p", "3")
     picker("\x1b")
-    run("delete")
+    run("task", "-dl")
     rows = tasks(run)
     assert rows["Second"]["priority"] == 3
     assert rows["Child"]["status"] == "In Progress"

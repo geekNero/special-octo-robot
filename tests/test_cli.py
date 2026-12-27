@@ -36,11 +36,11 @@ def test_old_and_new_commands(run, tmp_path):
     run("add", "child", "--parent-id", "1")
     assert "Dan's [work]" in run("tasks", "-l").output
     assert "child" in run("task", "-id", "1", "-st").output
-    assert len(json.loads(run("week", "--json").output)) == 1
-    task = json.loads(run("today", "-o", "json", "-lb", "ops").output)[0]
+    assert len(json.loads(run("list", "--week", "--json").output)) == 1
+    task = json.loads(run("list", "--today", "-o", "json", "-lb", "ops").output)[0]
     assert task["subtasks"] == 1 and task["priority"] == 5
     assert task["deadline"] == date.today().strftime("%d-%m-%Y")
-    run("start", "1")
+    run("edit", "1", "-i")
     run("edit", "1", "--name", "review", "-p", "0")
     assert (
         "review" in run("tasks", "--list", "-i", "--priority", "0", "-o", "text").output
@@ -49,7 +49,7 @@ def test_old_and_new_commands(run, tmp_path):
     dest = tmp_path / "output.json"
     run("list", "-st", "-c", "--path", str(dest), "--json")
     assert {t["title"] for t in json.loads(dest.read_text())} == {"review", "child"}
-    run("delete", "1")
+    run("task", "-id", "1", "-dl")
     assert json.loads(run("list", "-st", "-c", "--json").output) == []
 
 
@@ -87,10 +87,13 @@ def test_errors(run, args):
     assert "Error:" in run(*args, code=1).output
 
 
-@pytest.mark.parametrize("command", ["session", "jira"])
+@pytest.mark.parametrize(
+    "command", ["session", "jira", "today", "week", "start", "delete", "done"]
+)
 def test_retired_commands(run, command):
-    assert command not in run("--help").output
-    run(command, code=2)
+    entries = run("--help").output.splitlines()
+    assert all(line.split()[:1] != [command] for line in entries)
+    assert "No such command" in run(command, code=2).output
 
 
 def test_protect_storage_from_exports(run):
@@ -102,10 +105,10 @@ def test_protect_storage_from_exports(run):
 
 def test_reopening_and_relative_dates(run):
     run("add", "Test", "--date", "+0")
-    run("done", "1")
-    assert len(json.loads(run("today", "-c", "--json").output)) == 1
+    run("edit", "1", "-c")
+    assert len(json.loads(run("list", "--today", "-c", "--json").output)) == 1
     run("edit", "1", "--pending", "--date", "+1")
-    assert json.loads(run("today", "--json").output) == []
+    assert json.loads(run("list", "--today", "--json").output) == []
     assert len(json.loads(run("list", "--date", "+1", "--json").output)) == 1
 
 
@@ -125,18 +128,19 @@ def test_explicit_actions_pick_only_once(run, monkeypatch):
     assert json.loads(run("list", "--json").output)[1]["title"] == "Renamed"
 
 
-@pytest.mark.parametrize("command", ["start", "done", "delete"])
-def test_short_actions_pick_by_title(run, monkeypatch, command):
+@pytest.mark.parametrize(
+    "command, flag, expected",
+    [("edit", "-i", "In Progress"), ("edit", "-c", "Completed"), ("task", "-dl", None)],
+)
+def test_pick_action_by_title(run, picker, command, flag, expected):
     run("add", "Primary")
     run("add", "Other")
-    monkeypatch.setattr("app.picker.choose", lambda items, title: items[1].id)
-    run(command)
-    items = json.loads(run("list", "--json").output)
-    assert any(t["title"] == "Primary" and t["status"] == "Pending" for t in items)
-    if command == "start":
-        assert items[0]["title"] == "Other" and items[0]["status"] == "In Progress"
-    else:
-        assert len(items) == 1
+    picker("Other\r")
+    run(command, flag)
+    rows = json.loads(run("list", "-i", "-c", "-pd", "--json").output)
+    statuses = {row["title"]: row["status"] for row in rows}
+    assert statuses["Primary"] == "Pending"
+    assert statuses.get("Other") == expected
 
 
 def test_subtask_tree_layout(run):

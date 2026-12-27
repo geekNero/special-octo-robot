@@ -415,22 +415,14 @@ def add(ctx, title, **options):
     ctx.invoke(tasks, add=title, **options)
 
 
-def listing_command(command):
-    @cli.command(
-        name=command, help=f"List {command if command != 'list' else 'open'} tasks."
-    )
-    @task_options
-    @listing_options
-    @click.option("-st", "--subtask", "--subtasks", is_flag=True)
-    @click.pass_context
-    def show(ctx, **options):
-        if command != "list":
-            options[command] = True
-        ctx.invoke(tasks, listing=True, **options)
-
-
-for command in ("list", "today", "week"):
-    listing_command(command)
+@cli.command(name="list")
+@task_options
+@listing_options
+@click.option("-st", "--subtask", "--subtasks", is_flag=True)
+@click.pass_context
+def list_tasks(ctx, **options):
+    """List open tasks."""
+    ctx.invoke(tasks, listing=True, **options)
 
 
 @cli.command()
@@ -457,23 +449,6 @@ def edit(ctx, task_id, table, archive, **options):
         db = connection()
         return edit_tasks(db, selected(db, table), task_id, archive)
     ctx.invoke(task, task_id=task_id, table=table, archive=archive, **options)
-
-
-def action_command(command, flag):
-    @cli.command(name=command, help=f"Pick a task to {command}, or supply its ID.")
-    @click.argument("task_id", type=int, required=False)
-    @click.option("-tb", "--table")
-    @click.pass_context
-    def apply(ctx, task_id, table):
-        ctx.invoke(task, task_id=task_id, table=table, **{flag: True})
-
-
-for command, flag in (
-    ("done", "completed"),
-    ("start", "inprogress"),
-    ("delete", "delete"),
-):
-    action_command(command, flag)
 
 
 @cli.group(invoke_without_command=True)
