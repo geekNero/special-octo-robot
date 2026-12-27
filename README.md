@@ -3,11 +3,6 @@
 Devcord is an offline task manager for Python 3.10+. It stores tasks in SQLite
 under `~/.devcord/data.db`. It needs no account, network access or background service.
 
-## Install this branch
-
-From the checkout in a virtual environment, run `python -m pip install .`.
-Run `devcord --help` for commands or `devcord task --help` for editing options.
-
 ## Quick start
 
 ```sh
