@@ -8,6 +8,14 @@ import pytest
 from app.config import data_paths
 
 
+@pytest.mark.parametrize("command", ["task", "tasks"])
+def test_backward_compatibility_help(run, command):
+    entries = run("--help").output.splitlines()
+    entry = next(line for line in entries if line.split()[:1] == [command])
+    assert "kept for backward compatibility" in entry
+    assert "kept for backward compatibility" in run(command, "--help").output
+
+
 def test_fresh_install(run):
     db, config = data_paths()
     run("--help")

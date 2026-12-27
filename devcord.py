@@ -153,6 +153,8 @@ def listing_options(func):
     return func
 
 
+# Keep the original tasks and task commands for backward compatibility with
+# scripts and Polybar. The newer commands also invoke these handlers directly.
 @cli.command()
 @click.option("-l", "--list", "listing", is_flag=True)
 @click.option("-a", "--add")
@@ -179,7 +181,11 @@ def tasks(
     completed,
     pending,
 ):
-    """Add or list tasks. Dates accept DD/MM/YYYY, ISO dates and offsets like +3."""
+    """Add or list tasks (kept for backward compatibility).
+
+    For new workflows, use devcord add or devcord list.
+    Dates accept DD/MM/YYYY, ISO dates and offsets like +3.
+    """
     if listing == (add is not None):
         raise click.UsageError("Specify either --list or --add.")
     dates = filters(today, week, when)
@@ -243,7 +249,11 @@ def task(
     completed,
     pending,
 ):
-    """Pick a task to edit, or pass --task-id to skip the picker."""
+    """Edit a task (kept for backward compatibility).
+
+    Use devcord edit for the interactive edit menu.
+    This command lets you pick a task or pass --task-id to skip the picker.
+    """
     dates = filters(today, week, when)
     states = statuses(inprogress, completed, pending)
     editing = bool(
