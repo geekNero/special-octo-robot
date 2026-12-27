@@ -41,31 +41,31 @@ def picker(monkeypatch):
     import asyncio
 
     from prompt_toolkit.application import create_app_session
-    from prompt_toolkit.input import create_pipe_input
+    from prompt_toolkit.input import DummyInput, create_pipe_input
     from prompt_toolkit.output import DummyOutput
 
-    from app.terminal import Picker
+    from app.terminal import TaskScreen
+
+    run_screen = TaskScreen.run
+    monkeypatch.setattr("app.picker.require_terminal", lambda _: None)
 
     def send(keys):
-        def interact(browser):
-            with (
-                create_pipe_input() as pipe,
-                create_app_session(input=pipe, output=DummyOutput()),
-            ):
-                ui = Picker(browser)
+        def interact(ui):
+            def timeout():
+                asyncio.get_running_loop().call_later(
+                    2,
+                    lambda: ui.app.exit(
+                        exception=AssertionError("Screen did not exit")
+                    ),
+                )
 
-                def timeout():
-                    asyncio.get_running_loop().call_later(
-                        2,
-                        lambda: ui.app.exit(
-                            exception=AssertionError("Picker did not exit")
-                        ),
-                    )
-
+            with create_pipe_input() as pipe:
+                ui.app.input = pipe
                 ui.app.pre_run_callables.append(timeout)
                 pipe.send_text(keys)
-                return ui.run()
+                return run_screen(ui)
 
-        monkeypatch.setattr("app.picker.run_picker", interact)
+        monkeypatch.setattr(TaskScreen, "run", interact)
 
-    return send
+    with create_app_session(input=DummyInput(), output=DummyOutput()):
+        yield send

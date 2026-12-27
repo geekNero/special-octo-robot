@@ -15,6 +15,17 @@ went. Everything runs locally with Python 3.10+ and SQLite.
   Use `devcord list --table` for the table layout or `devcord list --json`
   for IDs and other machine-readable fields.
 
+## Create tasks from the keyboard
+
+Run `devcord add`, type a title and press Enter. For more detail, press Tab
+to set a deadline, priority, label, description or initial status. Choose a
+parent with `s`, change the destination list with `L` or preview with Space.
+
+Ctrl-N saves a task and starts a fresh draft under the same parent in the same
+list. Esc discards only the current draft. Options such as `--today -p 4`
+prefill the form. Supplying a title still skips the form for scripts and quick
+commands.
+
 ## Edit tasks from one screen
 
 Run `devcord edit` and use the arrow keys to move between tasks, enter a

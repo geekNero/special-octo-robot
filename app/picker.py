@@ -2,11 +2,12 @@
 
 import sys
 from collections import defaultdict
+from dataclasses import dataclass
 from datetime import date, timedelta
 
 import click
 
-from . import application
+from . import application, database
 from .models import Status, Task
 
 NEXT = {
@@ -45,6 +46,15 @@ def match(title, query):
             return None
         positions.append(start)
     return positions
+
+
+@dataclass(frozen=True)
+class ListChoice:
+    """A flat row for the same searchable browser used for parent tasks."""
+
+    id: int
+    title: str
+    parent_id: None = None
 
 
 class Browser:
@@ -93,7 +103,7 @@ class Browser:
         return self.results if self.matches is not None else self.children[self.parent]
 
     @property
-    def current(self) -> Task | None:
+    def current(self) -> Task | ListChoice | None:
         return self.rows[self.index] if self.rows else None
 
     def move(self, delta):
@@ -169,10 +179,7 @@ def run_picker(browser):
         raise click.ClickException(
             "No completed tasks." if browser.archive else "No open tasks."
         )
-    if not sys.stdin.isatty() or not sys.stdout.isatty():
-        raise click.ClickException(
-            "Interactive selection requires a terminal. In scripts, supply the action and task ID."
-        )
+    require_terminal("supply the action and task ID")
     from .terminal import Picker
 
     return Picker(browser).run()
@@ -190,3 +197,21 @@ def edit_tasks(db, table, task_id=None, archive=False):
     if task_id is not None:
         archive = any(t.id == task_id and t.status == Status.DONE for t in tasks)
     run_picker(Browser(tasks, table, db=db, task_id=task_id, archive=archive))
+
+
+def require_terminal(instruction):
+    if not sys.stdin.isatty() or not sys.stdout.isatty():
+        raise click.ClickException(
+            f"Interactive selection requires a terminal. In scripts, {instruction}."
+        )
+
+
+def add_tasks(db, table, subtask, desc, **values):
+    require_terminal('supply a title, e.g. devcord add "Read"')
+    target = database.list_id(db, table)
+    if values["parent_id"] is not None:
+        application.get_task(db, target, values["parent_id"])
+
+    from .add_form import AddForm, Draft
+
+    AddForm(db, table, Draft(**values), subtask=subtask, desc=desc).run()

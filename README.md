@@ -22,6 +22,9 @@ devcord edit -c
 devcord list --completed --json
 ```
 
+Run `devcord add` without a title to open the creation form. Type a title
+and press Enter, or press Tab to choose options before creating the task.
+
 Run `devcord edit` to browse open tasks. Highlight a task and press Space to
 inspect it, Enter to start it, or `?` to see the shortcuts. Use
 `devcord edit --archive` to find a completed task and press Enter to reopen it.
@@ -102,6 +105,39 @@ devcord task -tb Lab -id 42 -tm 5
 The JSON includes the list-local `id` and integer `time_spent` in minutes.
 The second command adds five minutes to task 42 in Lab. The equivalent long
 options are `--table Lab --task-id 42 --time 5`.
+
+### Interactive creation
+
+Run `devcord add` to start a draft. You can prefill it with flags such as
+`devcord add -tb Lab -p 4 --today`. The cursor starts in the title, where
+letters, spaces and punctuation are ordinary text.
+
+| Key | Action |
+|---|---|
+| Enter | Create the task and exit |
+| Ctrl-N | Create the task and start another with the same list and parent |
+| Tab | Switch between the title and options |
+| Esc | Cancel the open popup or discard the current draft |
+
+In options, press `n` to return to the title, `d` for the deadline, `r` for
+priority, `b` for a label or `e` for a description. Use `i`, `p` or `c` to set
+the initial status. Space previews the draft and `?` shows all shortcuts.
+In a popup, Enter applies the field to the draft. Ctrl-J inserts a new line
+in a description.
+
+- Press `s` to choose a parent. Type to search across levels or navigate with
+  the arrows. Enter selects the highlighted parent. With an empty search,
+  Delete clears the parent unless you requested a subtask with `-st`.
+- Press uppercase `L` to choose another destination list. Changing lists clears
+  the parent. Your default list stays the same.
+- `devcord add -st` opens the parent picker first. `--parent-id` preselects a
+  parent, and `-d` opens the description popup.
+- Ctrl-N resets the title, status, deadline, priority, description and label.
+  Esc discards only the unfinished draft. Tasks already created remain saved.
+
+Passing a title, as in `devcord add "Read" -p 3`, skips the form. Existing
+commands with a title still use the parent picker for `-st` without a parent ID
+and your text editor for `-d`.
 
 ### Interactive editing
 

@@ -215,13 +215,14 @@ def tasks(
     inprogress,
     completed,
     pending,
+    interactive_add=False,
 ):
     """Add or list tasks (kept for backward compatibility).
 
     For new workflows, use devcord add or devcord list.
     Dates accept DD/MM/YYYY, ISO dates and offsets like +3.
     """
-    if listing == (add is not None):
+    if listing == (add is not None or interactive_add):
         raise click.UsageError("Specify either --list or --add.")
     dates = filters(today, week, when)
     states = statuses(inprogress, completed, pending)
@@ -261,18 +262,21 @@ def tasks(
         return
     if len(states) > 1 or output or path:
         raise click.UsageError("Add takes a single status and no output options.")
-    if subtask and parent_id is None:
-        parent_id = choose(db, table)
-    application.add_task(
-        db,
-        table,
-        add,
+    values = dict(
         parent_id=parent_id,
-        description=click.edit() if desc else None,
         priority=priority or 0,
         label=label,
         deadline=dates[1] if dates else None,
         status=states[0] if states else Status.PENDING,
+    )
+    if interactive_add:
+        from app.picker import add_tasks
+
+        return add_tasks(db, table, subtask, desc, **values)
+    if subtask and parent_id is None:
+        values["parent_id"] = choose(db, table)
+    application.add_task(
+        db, table, add, description=click.edit() if desc else None, **values
     )
 
 
@@ -404,15 +408,19 @@ def init(migrate):
 
 
 @cli.command()
-@click.argument("title")
+@click.argument("title", required=False)
 @click.option("--parent-id", type=int)
 @click.option("-st", "--subtask", is_flag=True)
 @target_option
 @task_options
 @click.pass_context
 def add(ctx, title, **options):
-    """Create a task."""
-    ctx.invoke(tasks, add=title, **options)
+    """Create a task or open the interactive form if TITLE is omitted.
+
+    Type a title and press Enter to create, Tab for options or Ctrl-N to
+    create and continue. Flags prefill the form.
+    """
+    ctx.invoke(tasks, add=title, interactive_add=title is None, **options)
 
 
 @cli.command(name="list")
