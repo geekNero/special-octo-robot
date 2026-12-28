@@ -3,7 +3,6 @@
 from dataclasses import asdict, dataclass, replace
 from datetime import date
 
-from prompt_toolkit.application import get_app
 from prompt_toolkit.filters import Condition
 from prompt_toolkit.keys import Keys
 from prompt_toolkit.layout import (
@@ -15,11 +14,11 @@ from prompt_toolkit.layout import (
 )
 from prompt_toolkit.widgets import Frame, TextArea
 
-from . import application, database
+from . import application
 from .console_helper import get_priority_color
 from .models import Status
-from .picker import Browser, ListChoice, load_tasks
-from .terminal import STATES, TaskScreen, fit, line, task_rows
+from .picker import Browser, load_tasks
+from .terminal import STATES, TaskScreen, fit, line
 from .views import SYMBOL, due
 
 HELP = """Enter   Create and exit
@@ -52,7 +51,12 @@ class Draft:
 
 
 class AddForm(TaskScreen):
-    def __init__(self, db, table, draft, *, subtask=False, desc=False):
+    dialog_title = "Add"
+    dialog_height = 22
+    dialog_width = 84
+
+    def __init__(self, db, table, draft, *, subtask=False, desc=False, host=None):
+        self.created = None
         self.db = db
         self.table = table
         self.draft = draft
@@ -77,17 +81,13 @@ class AddForm(TaskScreen):
         body = HSplit(
             [
                 line(self.header, "class:heading"),
-                DynamicContainer(
-                    lambda: (
-                        framed if get_app().output.get_size().rows >= 14 else title_row
-                    )
-                ),
+                DynamicContainer(lambda: framed if self.height >= 14 else title_row),
                 self.fields,
                 line(self.message),
                 line(self.footer, "class:keys"),
             ]
         )
-        super().__init__(body, self.title)
+        super().__init__(body, self.title, host)
         self.prompt_description = desc
         if subtask and draft.parent_id is None:
             self.select("s")
@@ -109,7 +109,7 @@ class AddForm(TaskScreen):
         item = self.draft
         day = due(item, date.today()).plain or "No deadline"
         result = []
-        if self.app.output.get_size().rows >= 13:
+        if self.height >= 13:
             result.append(("", "\n"))
         if self.options:
             rows = [
@@ -120,7 +120,7 @@ class AddForm(TaskScreen):
                 ("s", "Parent", self.parent),
                 ("L", "List", self.table),
             ]
-            if self.app.output.get_size().rows < 11:
+            if self.height < 11:
                 return (
                     f"  {SYMBOL[item.status]} {item.status.value}   P{item.priority}   {day}\n"
                     "  d Due   r Priority   b Label\n"
@@ -204,7 +204,16 @@ class AddForm(TaskScreen):
         self.options = not self.options
 
     def cancel(self):
-        self.app.exit()
+        self.finish(None)
+
+    def finish(self, created):
+        if self.host:
+            if self.options:
+                self.toggle_options()
+            self.host.close_popup()
+            self.host.finish_add(created, self.created is not None)
+        else:
+            self.app.exit()
 
     def save(self, **changes):
         """Apply a dialog to the draft only."""
@@ -218,9 +227,10 @@ class AddForm(TaskScreen):
             self.select("s")
             return
         title = self.title.text
-        application.add_task(self.db, self.table, title, **asdict(self.draft))
+        task_id = application.add_task(self.db, self.table, title, **asdict(self.draft))
+        self.created = (self.table, task_id)
         if not again:
-            self.app.exit()
+            self.finish(self.created)
             return
         self.draft = Draft(parent_id=self.draft.parent_id)
         self.title.buffer.reset()
@@ -234,63 +244,16 @@ class AddForm(TaskScreen):
         self.draft.parent_id = task.id
 
     def select(self, key):
-        if key == "s":
-            title = "Select parent"
-            self.choices = Browser(
-                load_tasks(self.db, self.table), self.table, db=self.db
-            )
-            if self.draft.parent_id in self.choices.tasks:
-                self.choices.focus(self.choices.tasks[self.draft.parent_id])
-        else:
-            title = "Destination list"
-            names = database.list_names(self.db)
-            self.choices = Browser(
-                [ListChoice(i, name) for i, name in enumerate(names)], self.table
-            )
-            if self.table in names:
-                self.choices.index = names.index(self.table)
-        self.popup = key
-        self.query = TextArea(multiline=False, prompt=" / ", style="class:field")
-        self.query.buffer.on_text_changed += self.filter_choices
-        body = HSplit(
-            [
-                self.query,
-                Window(FormattedTextControl(self.choice_rows), always_hide_cursor=True),
-                line(self.choice_hint, "class:accent"),
-            ]
-        )
-        self.show_float(body, title, 14, self.query)
-
-    def filter_choices(self, buffer):
-        if buffer.text:
-            self.choices.search(buffer.text)
-        elif self.choices.matches is not None:
-            self.choices.end_search(False)
-
-    def choice_rows(self):
-        b = self.choices
-        width = min(self.width - 4, 60)
-        height = max(1, min(self.app.output.get_size().rows - 6, 10))
-        if not b.rows:
-            return " No matches" if self.query.text else " No open tasks in this list"
-        if self.popup == "s":
-            return task_rows(b, width, height)
-        first = b.index // height * height
-        rows = []
-        for i, item in enumerate(b.rows[first : first + height], first):
-            selected = i == b.index
-            prefix = " › " if selected else "   "
-            rows.append(
-                (
-                    "class:selected" if selected else "",
-                    fit(prefix + item.title, width) + "\n",
-                )
-            )
-        return rows
+        if key == "L":
+            return self.select_list(self.db, self.table, "Destination list")
+        choices = Browser(load_tasks(self.db, self.table), self.table, db=self.db)
+        if self.draft.parent_id in choices.tasks:
+            choices.focus(choices.tasks[self.draft.parent_id])
+        self.show_choices(key, "Select parent", choices)
 
     def choice_hint(self):
         if self.popup == "L" or self.query.text:
-            return "↵ Select   ↑↓ Move   Esc Cancel"
+            return super().choice_hint()
         clear = (
             "Del Clear   "
             if self.draft.parent_id is not None and not self.subtask
@@ -301,47 +264,41 @@ class AddForm(TaskScreen):
         return clear + "↵ Select  ←→ Levels  Esc Cancel"
 
     def choose(self, key):
-        b = self.choices
-        if key in ("up", "down"):
-            b.move(-1 if key == "up" else 1)
-        elif key == "left":
-            b.ascend()
+        if key == "left":
+            self.choices.ascend()
         elif key == "right":
-            b.descend()
+            self.choices.descend()
         elif key == "delete" and self.popup == "s" and not self.subtask:
             self.draft.parent_id = None
             self.parent = ""
             self.close_popup()
-        elif key == Keys.Enter and b.current:
-            if self.popup == "s":
-                self.set_parent(b)
-            elif b.current.title != self.table:
-                self.table = b.current.title
-                self.draft.parent_id = None
-                self.parent = ""
-            self.close_popup()
-            if self.prompt_description and self.draft.parent_id is not None:
+        else:
+            super().choose(key)
+            if (
+                not self.popup
+                and self.prompt_description
+                and self.draft.parent_id is not None
+            ):
                 self.start_description()
+
+    def accept_choice(self, browser):
+        if self.popup == "s":
+            self.set_parent(browser)
+        elif browser.current.title != self.table:
+            self.table = browser.current.title
+            self.draft.parent_id = None
+            self.parent = ""
 
     def bindings(self):
         kb = super().bindings()
         main = Condition(lambda: self.popup is None)
-        choosing = Condition(lambda: self.popup in ("s", "L"))
         for key in ("tab", "c-n"):
             kb.add(key, filter=main)(self.handle)
         kb.add("<any>", filter=main & Condition(lambda: self.options))(self.handle)
-        for key in ("up", "down"):
-            kb.add(key, filter=choosing)(self.handle)
-        for key in ("left", "right", "delete", "/"):
-            kb.add(key, filter=choosing & Condition(lambda: not self.query.text))(
-                self.handle
-            )
         return kb
 
     def press(self, key):
-        if self.popup in ("s", "L"):
-            self.choose(key)
-        elif self.popup:
+        if self.popup:
             self.popup_key(key)
         elif key in (Keys.Enter, Keys.ControlN):
             self.create(again=key == Keys.ControlN)

@@ -1,5 +1,11 @@
 # Unreleased
 
+- Open `devcord kanban` to browse tasks by status. Move a card with
+  Shift+Left/Right or H/L. Press `a` to create a task, `A` to add a subtask,
+  `s` to open a nested board or Tab to switch lists. The board shares the
+  editor's shortcuts and the add form. Press `?` for all controls.
+- The board shows seven days of completed tasks at the top level. Press
+  `v` for the full history. Narrow terminals show one column at a time.
 - Task trees now show status icons, priority colors, relative deadlines and
   progress on direct subtasks. A separate Σ total includes time on all
   descendants, even those hidden by filters. JSON keeps each task's own minutes.

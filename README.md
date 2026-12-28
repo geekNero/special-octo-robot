@@ -10,6 +10,7 @@ devcord add "Prepare release" --today -p 4 --label work
 devcord list
 devcord add "Run tests" --subtask
 devcord list --subtasks
+devcord kanban
 devcord edit
 devcord edit -i
 devcord edit --deadline +2
@@ -44,6 +45,41 @@ inspect it, Enter to start it, or `?` to see the shortcuts. Use
 Pass `-tb NAME` to work in another list without selecting it. Spaces in new
 list names become underscores. On `add` and `edit`, `-d` edits a description.
 Use `-p 0` to clear a priority, or choose 1 through 5. See `devcord legend`.
+
+### Interactive Kanban board
+
+Run `devcord kanban` to open the current list or `devcord kanban -tb Lab`
+to open Lab. The board starts with top-level tasks in Pending, In Progress
+and Completed. Completed shows the last seven calendar days, including today.
+Press `v` to see the entire archive. Subtask boards always show all completions.
+
+| Key | Action |
+|---|---|
+| ↑ ↓ or `k` `j` | Select a card in the current column |
+| ← → or `h` `l` | Browse columns without changing tasks |
+| Shift+← Shift+→ or `H` `L` | Move the card one column and follow it |
+| Enter | Start a pending task, complete an active task or reopen a completed task as pending |
+| `p` `i` `c` | Set pending, in progress or completed directly |
+| `s` / Backspace | Open a card's subtasks or return to its parent board |
+| `a` / `A` | Open the add form at this level or under the selected card |
+| Tab | Search and switch lists for this board only |
+| `/` | Search across the visible columns at this level. Enter focuses a match |
+| Space | View task details |
+| `n` `d` `e` `r` `b` `t` | Edit title, deadline, description, priority, label or minutes |
+| `x` | Confirm deletion of a task and its subtasks |
+| `?` / Esc / `q` | Show shortcuts, cancel a dialog or quit the board |
+
+**Moves save immediately.** Moving into Completed completes the entire
+subtree. Moving back to In Progress or reopening affects only the selected
+task. Use `H` and `L` if your terminal intercepts Shift+Arrow.
+
+The add form uses the same shortcuts as `devcord add`, including Tab for
+options and Ctrl-N to create another task. New drafts start pending.
+After Enter, the board follows the new card to its list and level.
+
+At 100 columns or more, cards show detailed metadata and progress bars.
+From 70 to 99 columns, the board condenses the cards. Narrower panes show
+one column at a time with tabs for all three statuses.
 
 ### Task list views
 

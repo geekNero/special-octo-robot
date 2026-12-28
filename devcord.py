@@ -543,6 +543,25 @@ def edit(ctx, task_id, table, archive, **options):
     ctx.invoke(task, task_id=task_id, table=table, archive=archive, **options)
 
 
+@cli.command()
+@target_option
+def kanban(table):
+    """Open an interactive board for the current or specified list.
+
+    Navigate with arrows. Shift+Left/Right or H/L moves a card and saves
+    immediately. Use a to add, s for subtasks, Tab to switch lists, / to
+    search and ? for shortcuts. At the top level, v toggles between the
+    last seven days of completed tasks and the full archive.
+    """
+    from app.picker import require_terminal
+
+    require_terminal("use devcord list --json or devcord edit with a task ID")
+    from app.kanban import Board, Kanban
+
+    db = connection()
+    Kanban(Board(db, selected(db, table))).run()
+
+
 @cli.group(invoke_without_command=True)
 @click.pass_context
 def lists(ctx):

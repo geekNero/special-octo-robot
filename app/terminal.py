@@ -4,6 +4,7 @@ import sqlite3
 from datetime import date
 
 from prompt_toolkit import Application
+from prompt_toolkit.application import get_app
 from prompt_toolkit.document import Document
 from prompt_toolkit.filters import Condition
 from prompt_toolkit.key_binding import KeyBindings
@@ -21,9 +22,10 @@ from prompt_toolkit.styles import Style
 from prompt_toolkit.widgets import Frame, TextArea
 from rich.cells import cell_len, set_cell_size
 
+from . import database
 from .console_helper import get_priority_color
 from .models import Status
-from .picker import NEXT, Browser, deadline
+from .picker import NEXT, Browser, ListChoice, deadline
 from .views import SYMBOL, due, duration
 
 FIELDS = {
@@ -35,13 +37,7 @@ FIELDS = {
     "t": ("Add minutes", "minutes"),
 }
 STATES = {"i": Status.ACTIVE, "c": Status.DONE, "p": Status.PENDING}
-HELP = """↑ ↓  or  k j    Move between tasks
-← →  or  h l    Parent / subtasks
-/    Search titles at every level
-Space    View task details
-Enter    Start → complete → reopen
-
-i    Mark in progress
+EDIT_KEYS = """i    Mark in progress
 c    Complete with all subtasks
 p    Mark pending
 n    Rename
@@ -50,7 +46,14 @@ e    Edit description
 r    Set priority (0–5)
 b    Set label
 t    Add minutes (negative to subtract)
-x    Delete with confirmation
+x    Delete with confirmation"""
+HELP = f"""↑ ↓  or  k j    Move between tasks
+← →  or  h l    Parent / subtasks
+/    Search titles at every level
+Space    View task details
+Enter    Start → complete → reopen
+
+{EDIT_KEYS}
 
 Changes save immediately.
 Use devcord edit -ar to reopen completed tasks.
@@ -140,14 +143,27 @@ def task_row(b, task, selected, today, width):
 class TaskScreen:
     """Shared terminal lifecycle, key handling and task field dialogs."""
 
-    def __init__(self, body, focus):
+    def __init__(self, body, focus, host=None):
         self.popup = None
         self.notice = ""
         self.error = ""
-        self.container = FloatContainer(body, floats=[])
+        # Scope keys to this screen so typing in a nested form cannot edit a card.
+        self.container = FloatContainer(
+            body, floats=[], modal=True, key_bindings=self.bindings()
+        )
+        self.host = host
+        if host:
+            self.app = host.app
+            host.show_float(
+                self.container,
+                self.dialog_title,
+                self.dialog_height,
+                focus,
+                width=self.dialog_width,
+            )
+            return
         self.app = Application(
             layout=Layout(self.container, focused_element=focus),
-            key_bindings=self.bindings(),
             style=STYLE,
             full_screen=True,
         )
@@ -161,7 +177,15 @@ class TaskScreen:
 
     @property
     def width(self):
+        if self.host:
+            return max(1, min(self.dialog_width - 2, self.host.width - 4))
         return self.app.output.get_size().columns
+
+    @property
+    def height(self):
+        if self.host:
+            return max(1, min(self.dialog_height - 2, self.host.height - 4))
+        return get_app().output.get_size().rows
 
     def close_popup(self):
         self.app.layout.focus_last()
@@ -201,16 +225,75 @@ class TaskScreen:
         height = {" ": 16, "?": 23, "x": 7, "r": 5, "e": 10}.get(key, 4)
         self.show_float(body, title, height, self.field)
 
-    def show_float(self, body, title, height, focus):
+    def show_float(self, body, title, height, focus, width=62):
         frame = Frame(body, title=title)
         self.container.floats.append(
             Float(
                 content=frame,
-                width=lambda: min(62, max(1, self.width - 2)),
-                height=lambda: min(height, max(1, self.app.output.get_size().rows - 2)),
+                width=lambda: min(width, max(1, self.width - 2)),
+                height=lambda: min(height, max(1, self.height - 2)),
             )
         )
+        self.app.layout.update_parents_relations()
         self.app.layout.focus(focus)
+
+    def select_list(self, db, table, title):
+        names = database.list_names(db)
+        choices = Browser([ListChoice(i, name) for i, name in enumerate(names)], table)
+        if table in names:
+            choices.index = names.index(table)
+        self.show_choices("L", title, choices)
+
+    def show_choices(self, key, title, choices):
+        self.choices = choices
+        self.popup = key
+        self.query = TextArea(multiline=False, prompt=" / ", style="class:field")
+        self.query.buffer.on_text_changed += self.filter_choices
+        body = HSplit(
+            [
+                self.query,
+                Window(FormattedTextControl(self.choice_rows), always_hide_cursor=True),
+                line(self.choice_hint, "class:accent"),
+            ]
+        )
+        self.show_float(body, title, 14, self.query)
+
+    def filter_choices(self, buffer):
+        if buffer.text:
+            self.choices.search(buffer.text)
+        elif self.choices.matches is not None:
+            self.choices.end_search(False)
+
+    def choice_rows(self):
+        b = self.choices
+        width = min(self.width - 4, 60)
+        height = max(1, min(self.height - 6, 10))
+        if not b.rows:
+            return " No matches" if self.query.text else " No open tasks in this list"
+        if self.popup == "s":
+            return task_rows(b, width, height)
+        first = b.index // height * height
+        rows = []
+        for i, item in enumerate(b.rows[first : first + height], first):
+            selected = i == b.index
+            prefix = " › " if selected else "   "
+            rows.append(
+                (
+                    "class:selected" if selected else "",
+                    fit(prefix + item.title, width) + "\n",
+                )
+            )
+        return rows
+
+    def choice_hint(self):
+        return "↵ Select   ↑↓ Move   Esc Cancel"
+
+    def choose(self, key):
+        if key in ("up", "down"):
+            self.choices.move(-1 if key == "up" else 1)
+        elif key == Keys.Enter and self.choices.current:
+            self.accept_choice(self.choices)
+            self.close_popup()
 
     def clear_error(self, _):
         self.error = ""
@@ -269,6 +352,13 @@ class TaskScreen:
         def newline(event):
             event.current_buffer.newline()
 
+        choosing = Condition(lambda: self.popup in ("s", "L"))
+        for key in ("up", "down"):
+            kb.add(key, filter=choosing)(self.handle)
+        for key in ("left", "right", "delete", "/"):
+            kb.add(key, filter=choosing & Condition(lambda: not self.query.text))(
+                self.handle
+            )
         kb.add("enter")(self.handle)
         for key in "ynq ?012345":
             kb.add(key, filter=reading)(self.handle)
@@ -285,7 +375,9 @@ class TaskScreen:
                 self.notice = self.error
 
     def popup_key(self, key):
-        if self.popup == "x" and key == "y":
+        if self.popup in ("s", "L"):
+            self.choose(key)
+        elif self.popup == "x" and key == "y":
             self.save(delete=True)
         elif self.popup == "x" and key == "n":
             self.close_popup()
@@ -298,6 +390,8 @@ class TaskScreen:
 
 
 class Picker(TaskScreen):
+    help_text = HELP
+
     def __init__(self, browser: Browser):
         self.browser = browser
         self.editing = browser.db is not None
@@ -423,7 +517,7 @@ class Picker(TaskScreen):
         if key == " ":
             title, text = "Task details", self.details(task)
         elif key == "?":
-            title, text = "Shortcuts", HELP
+            title, text = "Shortcuts", self.help_text
         elif key == "x":
             count = b.descendant_count()
             title = "Delete task?"
