@@ -127,31 +127,72 @@ def output_tasks(tasks, table, output, path, tree, root_id=None):
         raise click.UsageError(
             "DEVCORD_VIEW must be grouped, compact, table or agenda."
         )
-    progress = {}
-    if not tree and any(t.subtasks for t in tasks):
-        progress = application.child_progress(connection(), table)
-    print_tasks(tasks, path, table, view, progress, root_id)
+    progress, totals = {}, {}
+    if any(t.subtasks for t in tasks):
+        if tree:
+            progress, totals = application.tree_stats(connection(), table)
+        else:
+            progress = application.child_progress(connection(), table)
+    print_tasks(tasks, path, table, view, progress, root_id=root_id, totals=totals)
 
 
 target_option = click.option("-tb", "--table", help="Use a specific list.")
 
 
-def task_options(func):
-    for option in (
-        click.option("-d", "--desc", is_flag=True, help="Edit description."),
-        click.option("-p", "--priority", type=click.IntRange(0, 5)),
-        click.option("-lb", "--label"),
-        click.option("-t", "--today", is_flag=True),
-        click.option("-w", "--week", is_flag=True),
-        click.option(
-            "-dt", "-dd", "--date", "--deadline", "--due", "when", metavar="DATE"
-        ),
-        click.option("-i", "--inprogress", is_flag=True),
-        click.option("-c", "--completed", is_flag=True),
-        click.option("-pd", "--pending", is_flag=True),
-    ):
-        func = option(func)
-    return func
+def task_options(mode):
+    """Share flag spellings while describing what each command does with them."""
+    if mode == "list":
+        verb, status = "Filter by", "Include"
+        today, week = (
+            "Due today, or completed today with -c.",
+            "Filter to this week (Monday through Sunday).",
+        )
+    elif mode == "tasks":
+        verb, status = "Set or filter by", "Set or include"
+        today = "Filter to today or set the deadline to today."
+        week = "Filter to this week or set the deadline to Sunday."
+    else:
+        verb, status = "Set", "Mark"
+        today, week = "Set the deadline to today.", "Set the deadline to Sunday."
+
+    def status_help(name):
+        if mode == "write":
+            return f"{status} {name}."
+        return f"{status} {name.replace(' ', '-')} tasks."
+
+    def decorate(func):
+        for option in (
+            click.option(
+                "-p",
+                "--priority",
+                type=click.IntRange(0, 5),
+                help=f"{verb} priority (0 means no priority).",
+            ),
+            click.option("-lb", "--label", help=f"{verb} label."),
+            click.option("-t", "--today", is_flag=True, help=today),
+            click.option("-w", "--week", is_flag=True, help=week),
+            click.option(
+                "-dt",
+                "-dd",
+                "--date",
+                "--deadline",
+                "--due",
+                "when",
+                metavar="DATE",
+                help=f"{verb} {'deadline' if mode == 'write' else 'date'}. Use DD/MM/YYYY, YYYY-MM-DD or +3.",
+            ),
+            click.option(
+                "-i", "--inprogress", is_flag=True, help=status_help("in progress")
+            ),
+            click.option(
+                "-c", "--completed", is_flag=True, help=status_help("completed")
+            ),
+            click.option("-pd", "--pending", is_flag=True, help=status_help("pending")),
+        ):
+            func = option(func)
+        return func
+
+    return decorate
 
 
 def listing_options(func):
@@ -172,27 +213,45 @@ def listing_options(func):
     func = click.option(
         "--grouped", is_flag=True, help="Group tasks by status (default)."
     )(func)
-    func = click.option("--compact", is_flag=True, help="Show a borderless list.")(func)
+    func = click.option(
+        "--compact", is_flag=True, help="Show a flat, borderless list."
+    )(func)
     func = click.option("--agenda", is_flag=True, help="Group tasks by deadline.")(func)
-    func = click.option("-o", "--output", type=click.Choice(["text", "json", "table"]))(
-        func
-    )
-    func = click.option("--json", "as_json", is_flag=True)(func)
-    func = click.option("--path", type=click.File("w", encoding="utf-8", atomic=True))(
-        func
-    )
+    func = click.option(
+        "-o",
+        "--output",
+        type=click.Choice(["text", "json", "table"]),
+        help="Choose the output format.",
+    )(func)
+    func = click.option(
+        "--json", "as_json", is_flag=True, help="Export JSON with task IDs and minutes."
+    )(func)
+    func = click.option(
+        "--path",
+        help="Write output to a file.",
+        type=click.File("w", encoding="utf-8", atomic=True),
+    )(func)
     return func
 
 
 # Keep the original tasks and task commands for backward compatibility with
 # scripts and Polybar. The newer commands also invoke these handlers directly.
 @cli.command()
-@click.option("-l", "--list", "listing", is_flag=True)
-@click.option("-a", "--add")
-@click.option("-st", "--subtask", "--subtasks", is_flag=True)
-@click.option("--parent-id", type=int)
+@click.option("-l", "--list", "listing", is_flag=True, help="List tasks.")
+@click.option("-a", "--add", help="Create a task with this title.")
+@click.option(
+    "-st",
+    "--subtask",
+    "--subtasks",
+    is_flag=True,
+    help="Include subtasks when listing or pick a parent when adding.",
+)
+@click.option("--parent-id", type=int, help="Set the parent when adding a task.")
+@click.option(
+    "-d", "--desc", is_flag=True, help="Edit the description when adding a task."
+)
 @listing_options
-@task_options
+@task_options("tasks")
 def tasks(
     listing,
     add,
@@ -220,7 +279,8 @@ def tasks(
     """Add or list tasks (kept for backward compatibility).
 
     For new workflows, use devcord add or devcord list.
-    Dates accept DD/MM/YYYY, ISO dates and offsets like +3.
+    Choose --list or --add TITLE. Output and view options apply to --list.
+    Date filters use deadlines for open tasks and completion dates for completed tasks.
     """
     if listing == (add is not None or interactive_add):
         raise click.UsageError("Specify either --list or --add.")
@@ -281,14 +341,24 @@ def tasks(
 
 
 @cli.command()
-@click.option("-id", "--task-id", type=int)
-@click.option("-n", "--name")
+@click.option(
+    "-id", "--task-id", type=int, help="Select a task by ID and skip the picker."
+)
+@click.option("-n", "--name", help="Rename the task.")
 @click.option("-tm", "--time", "minutes", type=int, help="Add minutes to time spent.")
 @click.option("-ar", "--archive", is_flag=True, help="Pick from completed tasks.")
-@click.option("-dl", "--delete", is_flag=True)
-@click.option("-st", "--subtasks", is_flag=True)
+@click.option(
+    "-dl", "--delete", is_flag=True, help="Delete the task and its descendants."
+)
+@click.option(
+    "-st",
+    "--subtasks",
+    is_flag=True,
+    help="Show the task and all descendants as a tree.",
+)
 @target_option
-@task_options
+@click.option("-d", "--desc", is_flag=True, help="Edit the task description.")
+@task_options("write")
 def task(
     task_id,
     name,
@@ -309,8 +379,8 @@ def task(
 ):
     """Edit a task (kept for backward compatibility).
 
-    Use devcord edit for the interactive edit menu.
-    This command lets you pick a task or pass --task-id to skip the picker.
+    Use devcord edit for the interactive edit menu. Choose one or more edits,
+    --delete alone or --subtasks alone. Only one status and one date may be set.
     """
     dates = filters(today, week, when)
     states = statuses(inprogress, completed, pending)
@@ -354,12 +424,12 @@ def task(
 
 
 @cli.command()
-@click.option("-l", "--list", "listing", is_flag=True)
-@click.option("-a", "--add")
-@click.option("-sl", "--select")
-@click.option("-dl", "--delete")
-@click.option("-n", "--name")
-@click.option("--new-name")
+@click.option("-l", "--list", "listing", is_flag=True, help="Show all lists.")
+@click.option("-a", "--add", help="Create a list.")
+@click.option("-sl", "--select", help="Select the active list.")
+@click.option("-dl", "--delete", help="Delete an inactive list and its tasks.")
+@click.option("-n", "--name", help="Choose a list to rename.")
+@click.option("--new-name", help="Provide the new name with --name.")
 def tables(listing, add, select, delete, name, new_name):
     """Manage task lists."""
     actions = {"add": add, "select": select, "delete": delete, "rename": name}
@@ -409,44 +479,58 @@ def init(migrate):
 
 @cli.command()
 @click.argument("title", required=False)
-@click.option("--parent-id", type=int)
-@click.option("-st", "--subtask", is_flag=True)
+@click.option("--parent-id", type=int, help="Add under this task ID.")
+@click.option("-st", "--subtask", is_flag=True, help="Choose a parent task.")
 @target_option
-@task_options
+@click.option("-d", "--desc", is_flag=True, help="Edit the task description.")
+@task_options("write")
 @click.pass_context
 def add(ctx, title, **options):
     """Create a task or open the interactive form if TITLE is omitted.
 
     Type a title and press Enter to create, Tab for options or Ctrl-N to
-    create and continue. Flags prefill the form.
+    create and continue. Flags prefill the form. Choose at most one status
+    and one deadline.
     """
     ctx.invoke(tasks, add=title, interactive_add=title is None, **options)
 
 
 @cli.command(name="list")
-@task_options
+@task_options("list")
 @listing_options
-@click.option("-st", "--subtask", "--subtasks", is_flag=True)
+@click.option(
+    "-st",
+    "--subtask",
+    "--subtasks",
+    is_flag=True,
+    help="Show a tree or include subtasks in JSON.",
+)
 @click.pass_context
 def list_tasks(ctx, **options):
-    """List open tasks."""
+    """List open tasks by default. Combine status flags to choose which tasks to show.
+
+    Date filters use deadlines for open tasks and completion dates for completed
+    tasks. Choose one date filter. --subtasks takes precedence over flat views.
+    """
     ctx.invoke(tasks, listing=True, **options)
 
 
 @cli.command()
 @click.argument("task_id", type=int, required=False)
-@click.option("-n", "--name")
+@click.option("-n", "--name", help="Rename the task.")
 @click.option("-tm", "--time", "minutes", type=int, help="Add minutes to time spent.")
 @click.option("-ar", "--archive", is_flag=True, help="Pick from completed tasks.")
 @target_option
-@task_options
+@click.option("-d", "--desc", is_flag=True, help="Edit the task description.")
+@task_options("write")
 @click.pass_context
 def edit(ctx, task_id, table, archive, **options):
     """Browse and edit tasks with keyboard shortcuts.
 
     Use / to search, Space for details and ? for all shortcuts. Enter starts,
     completes or reopens the highlighted task. Use --archive to reopen tasks.
-    An explicit edit option applies once to the chosen task or supplied ID.
+    Explicit edits apply once to the chosen task or supplied ID. Choose at
+    most one status and one deadline.
     """
     if not any(
         ctx.get_parameter_source(key) == click.core.ParameterSource.COMMANDLINE
@@ -467,16 +551,17 @@ def lists(ctx):
         ctx.invoke(tables, listing=True)
 
 
-def list_command(command, flag):
-    @lists.command(name=command)
+def list_command(command, flag, help_text):
+    @lists.command(name=command, help=help_text)
     @click.argument("value")
     @click.pass_context
     def change(ctx, value):
         ctx.invoke(tables, **{flag: value})
 
 
-for command, flag in (("create", "add"), ("use", "select"), ("delete", "delete")):
-    list_command(command, flag)
+list_command("create", "add", "Create a list.")
+list_command("use", "select", "Select the active list.")
+list_command("delete", "delete", "Delete an inactive list and its tasks.")
 
 
 @lists.command()
@@ -484,4 +569,5 @@ for command, flag in (("create", "add"), ("use", "select"), ("delete", "delete")
 @click.argument("new_name")
 @click.pass_context
 def rename(ctx, name, new_name):
+    """Rename a list."""
     ctx.invoke(tables, name=name, new_name=new_name)

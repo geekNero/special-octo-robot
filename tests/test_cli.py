@@ -155,17 +155,12 @@ def test_subtask_tree_layout(run):
         < full.index("Child")
         < full.index("Leaf")
     )
-    assert "Priority: 5 | Pending | work" in full
-    assert "None" not in full and "0m" not in full
-    assert "#" not in full
-    lines = full.splitlines()
-    assert all(
-        "Pending" in lines[i + 1]
-        for i, line in enumerate(lines)
-        if line.endswith(("Parent", "Child", "Leaf"))
-    )
+    assert "○ Parent" in full and "└── ○ Child" in full
+    assert "    └── ○ Leaf" in full and "│ #work" in full
+    assert full.count("0/1") == 2
+    assert "Pending" not in full and "None" not in full and "0m" not in full
     subtree = run("task", "-id", "2", "-st").output
-    assert subtree.strip().startswith("Child\nPriority: 5")
+    assert subtree.startswith("○ Child")
     assert "Parent" not in subtree and "tasks" not in subtree
     assert "Leaf" in subtree
 
@@ -206,3 +201,35 @@ def test_picker_time_updates_child_only(run, picker):
         "Parent": 0,
         "Child": 10,
     }
+
+
+def test_list_help_only_advertises_valid_options(run):
+    help_text = " ".join(run("list", "-h").output.split())
+    assert "completion dates" in help_text and "deadlines" in help_text
+    assert "-t, --today Due today" in help_text
+    assert "--week Filter to this week" in help_text
+    assert "--desc" not in help_text and "--parent-id" not in help_text
+    for flag in ("-d", "--desc"):
+        error = run("list", flag, code=2).output
+        assert "No such option" in error and "require --add" not in error
+    for cmd in ("task", "edit", "add"):
+        help_text = " ".join(run(cmd, "-h").output.split())
+        assert "-d, --desc" in help_text
+        assert "--today Set the deadline to today" in help_text
+    legacy = " ".join(run("tasks", "-h").output.split())
+    assert "description when adding" in legacy
+
+
+def test_today_and_week_filter_open_and_completed(run):
+    run("add", "Due today", "--today")
+    run("add", "Later", "--date", "+9")
+    run("add", "No deadline")
+    run("edit", "2", "-c")
+
+    def titles(*flags):
+        return [t["title"] for t in json.loads(run("list", *flags, "--json").output)]
+
+    assert titles("-t") == ["Due today"]
+    assert titles("-w") == ["Due today"]
+    assert titles("-t", "-c") == ["Later"]
+    assert set(titles("--today", "-c", "-pd")) == {"Due today", "Later"}

@@ -169,3 +169,116 @@ def test_i3_json_ignores_view_and_keeps_raw_values(run, monkeypatch, tmp_path):
     run("list", "-i", "-st", "--json", "-tb", "Lab", "--path", str(dest))
     assert dest.read_text() == raw
     assert run("list", "--json").output == "[]\n"
+
+
+def test_tree_rolls_up_hidden_descendants_without_changing_minutes(run, db):
+    application.add_task(db, "tasks", "Release", label="work")
+    application.add_task(db, "tasks", "Write tests", parent_id=1, status=Status.ACTIVE)
+    application.add_task(db, "tasks", "Review", parent_id=1)
+    application.add_task(db, "tasks", "Check links", parent_id=3)
+    application.edit_task(db, "tasks", 1, minutes=15)
+    application.edit_task(db, "tasks", 2, minutes=10)
+    application.edit_task(db, "tasks", 3, minutes=5, status=Status.DONE)
+    application.edit_task(db, "tasks", 4, minutes=45)
+    run("lists", "create", "Other")
+    run("add", "Different root", "-tb", "Other")
+    run("add", "Different child", "-tb", "Other", "--parent-id", "1")
+    run("edit", "2", "-tb", "Other", "-tm", "91")
+
+    before = run("list", "-st", "--json").output
+    out = run("list", "-st").output
+    assert "2 tasks · 25m" in out
+    assert "○ Release" in out and "1/2" in out
+    assert "│ #work · 15m · Σ 1h 15m" in out
+    assert "└── ▶ Write tests" in out
+    assert "Review" not in out and "Check links" not in out
+    assert run("list", "-st", "--json").output == before
+    assert {t["title"]: t["time_spent"] for t in json.loads(before)} == {
+        "Release": 15,
+        "Write tests": 10,
+    }
+    subtree = run("task", "-id", "3", "-st").output
+    assert "✓ Review" in subtree and "1/1  ▰▰▰▰▰" in subtree
+    assert "5m · Σ 50m" in subtree and "└── ✓ Check links" in subtree
+    assert "Release" not in subtree
+    all_tasks = run("list", "-st", "-pd", "-i", "-c").output
+    assert "4 tasks · 1h 15m" in all_tasks
+    assert "├── ✓ Review" in all_tasks
+    assert all_tasks.count("Σ") == 2
+
+
+def test_tree_deadline_labels_and_filtered_roots(run, db, fixed_display):
+    application.add_task(db, "tasks", "Hidden parent")
+    for delta, expected in [
+        (-3, "3 days overdue"),
+        (-1, "1 day overdue"),
+        (0, "Today"),
+        (1, "Tomorrow"),
+        (2, "Wednesday"),
+        (6, "Sunday"),
+        (10, "7 Jan 2027"),
+    ]:
+        application.add_task(
+            db,
+            "tasks",
+            f"Item {delta}",
+            label="docs",
+            parent_id=1,
+            deadline=fixed_display + timedelta(days=delta),
+        )
+        rendered = run("list", "-st", "-lb", "docs").output
+        assert expected + " · #docs" in rendered
+        assert "Hidden parent" not in rendered and "└" not in rendered
+    application.add_task(
+        db,
+        "tasks",
+        "Finished",
+        status=Status.DONE,
+        deadline=fixed_display - timedelta(days=8),
+    )
+    finished = run("list", "-st", "-c").output
+    assert "✓ Finished" in finished and "20 Dec" in finished
+    assert "overdue" not in finished
+
+
+def test_tree_width_spacing_and_no_compact_layout(run, db, monkeypatch, tmp_path):
+    from rich.cells import cell_len
+
+    application.add_task(
+        db, "tasks", "Root [bold]文字", label="personal", deadline=date.today()
+    )
+    application.add_task(db, "tasks", "Nested", parent_id=1)
+    application.add_task(db, "tasks", "Leaf", parent_id=2)
+    application.edit_task(db, "tasks", 1, minutes=150)
+    application.edit_task(db, "tasks", 3, minutes=90)
+    full = run("list", "-st").output
+    assert "Root [bold]文字" in full
+    badges = [line for line in full.splitlines() if "0/1" in line]
+    assert len(badges) == 2 and all(cell_len(line) == 90 for line in badges)
+    assert all(line.endswith("▱▱▱▱▱") for line in badges)
+    assert run("list", "-st", "--compact").output == full
+    monkeypatch.setenv("DEVCORD_VIEW", "compact")
+    assert run("list", "-st").output == full
+    for width in (24, 32, 46):
+        monkeypatch.setenv("COLUMNS", str(width))
+        out = run("list", "-st").output
+        assert "Σ 4h" in out and "Σ 1h 30m" in out
+        assert max(map(cell_len, out.splitlines())) <= width
+        assert "Leaf" in out and "0/1" in out
+    dest = tmp_path / "tree.txt"
+    run("list", "-st", "--path", str(dest))
+    assert dest.read_text() == out
+
+
+def test_tree_omits_unchanged_totals(run):
+    run("add", "Parent")
+    run("add", "Child", "--parent-id", "1")
+    run("edit", "1", "-tm", "20")
+    text = run("list", "-st").output
+    assert "│ 20m" in text and "Σ" not in text
+    assert text.rstrip().endswith("└── ○ Child")
+
+
+def test_partial_progress_never_looks_empty_or_finished():
+    assert views.tree_badge((1, 100), 64).plain.endswith("▰▱▱▱▱")
+    assert views.tree_badge((99, 100), 64).plain.endswith("▰▰▰▰▱")

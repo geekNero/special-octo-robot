@@ -1,3 +1,12 @@
+# Unreleased
+
+- Task trees now show status icons, priority colors, relative deadlines and
+  progress on direct subtasks. A separate Σ total includes time on all
+  descendants, even those hidden by filters. JSON keeps each task's own minutes.
+- Command help distinguishes filters from edits. `list -t` filters by date,
+  and the description option `-d` is only available on commands that can
+  add or edit a task.
+
 # Devcord 2.0.0
 
 Devcord 2.0 brings task selection and editing into one keyboard-driven screen.

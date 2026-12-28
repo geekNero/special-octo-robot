@@ -1,13 +1,12 @@
 """Human-readable task views. The CLI serializes JSON separately."""
 
-from collections import Counter
+from collections import Counter, defaultdict
 from datetime import date
 
 from rich.console import Console
 from rich.rule import Rule
 from rich.table import Table
 from rich.text import Text
-from rich.tree import Tree
 
 from .console_helper import get_priority_color
 from .dates import week_bounds
@@ -107,7 +106,7 @@ def sections(tasks, view, today):
                 )
 
 
-def print_list(console, tasks, name, view, progress, today):
+def print_header(console, tasks, name, view):
     header = Table.grid(expand=True, padding=(0, 1))
     header.add_column(ratio=1, overflow="ellipsis", no_wrap=True)
     header.add_column(justify="right")
@@ -128,6 +127,9 @@ def print_list(console, tasks, name, view, progress, today):
     header.add_row(Text(name, "bold cyan"), Text(summary, "dim"))
     console.print(header)
 
+
+def print_list(console, tasks, name, view, progress, today):
+    print_header(console, tasks, name, view)
     # Reserve identical column widths across groups. Keep the title readable
     # when the terminal shares the screen with another i3 pane.
     short = console.width < 60
@@ -216,43 +218,135 @@ def traditional_table(tasks, name, progress, today, width):
     return table
 
 
-def task_tree(tasks, name, today, root_id):
-    # Build nodes before attaching children. Sorting can put a child first.
-    nodes = {}
-    for task in tasks:
-        label = Text(f" {task.title}\n")
-        label.stylize("italic bold")
-        if task.priority:
-            label.append("Priority: ", "dim")
-            label.append(str(task.priority), get_priority_color(task.priority))
-            label.append(" | ", "dim")
-        if task.deadline:
-            label.append(due(task, today))
-            label.append(" | ", "dim")
-        label.append(task.status.value, ACCENT[task.status])
-        if task.label:
-            label.append(f" | {task.label}", "dim")
-        if task.time_spent:
-            label.append(f" | {duration(task.time_spent)}", "dim")
-        label.append("\n")
-        nodes[task.id] = Tree(label, guide_style="yellow")
-
-    root = (
-        nodes[root_id]
-        if root_id is not None
-        else Tree(Text(f"\n{name}\n", style="bold"), guide_style="bold blue")
-    )
-    for task in tasks:
-        if task.id != root_id:
-            nodes.get(task.parent_id, root).children.append(nodes[task.id])
-    return root
+def tree_deadline(task, today):
+    days = (task.deadline - today).days
+    if days < 0 and task.status != Status.DONE:
+        return Text(f"{-days} day{'s' if days != -1 else ''} overdue", "bold red")
+    if days in (0, 1):
+        return Text("Today" if days == 0 else "Tomorrow")
+    if 1 < days <= 7:
+        return Text(task.deadline.strftime("%A"))
+    fmt = "%d %b" if task.deadline.year == today.year else "%d %b %Y"
+    return Text(task.deadline.strftime(fmt).lstrip("0"))
 
 
-def print_tasks(tasks: list[Task], file, name: str, view: str, progress, root_id=None):
+def tree_details(task, today, total):
+    parts = []
+    if task.deadline:
+        parts.append(tree_deadline(task, today))
+    if task.label:
+        parts.append(Text(f"#{task.label}"))
+    if task.time_spent:
+        parts.append(Text(duration(task.time_spent)))
+    if total != task.time_spent:
+        parts.append(Text(f"Σ {duration(total)}"))
+    return parts
+
+
+def tree_badge(progress, width):
+    if not progress:
+        return Text()
+    done, count = progress
+    badge = Text(f"{done}/{count}", "dim")
+    if width >= 30:
+        filled = round(5 * done / count)
+        # Reserve empty and full bars for untouched and finished projects.
+        if 0 < done < count:
+            filled = min(4, max(1, filled))
+        badge.append("  ")
+        badge.append("▰" * filled, "green")
+        badge.append("▱" * (5 - filled))
+    return badge
+
+
+def tree_rows(tasks, width):
+    """Yield visible tasks in tree order without recursion or unbounded indentation."""
+    # A parent may follow its children in date order or be hidden by a filter.
+    ids = {t.id for t in tasks}
+    children = defaultdict(list)
+    for t in tasks:
+        children[t.parent_id if t.parent_id in ids else None].append(t)
+
+    stack = [(t, "", "", "") for t in reversed(children[None])]
+    # Leave room for titles in a narrow pane. Keep the nearest branch guides.
+    max_indent = max(0, (width - 18) // 4) * 4
+    while stack:
+        task, indent, branch, guide = stack.pop()
+        prefix = indent + guide
+        subs = children.get(task.id, [])
+        yield task, indent, branch, prefix, bool(subs)
+        if len(prefix) > max_indent:
+            prefix = prefix[-max_indent:] if max_indent else ""
+        for i in range(len(subs) - 1, -1, -1):
+            last = i == len(subs) - 1
+            stack.append(
+                (
+                    subs[i],
+                    prefix,
+                    "└── " if last else "├── ",
+                    "    " if last else "│   ",
+                )
+            )
+
+
+def detail_lines(console, parts, width):
+    # Break between fields before splitting a date or a duration across lines.
+    line = Text()
+    for part in parts:
+        if line and line.cell_len + 3 + part.cell_len > width:
+            yield from line.wrap(console, width)
+            line = Text()
+        if line:
+            line.append(" · ")
+        line.append(part)
+    if line:
+        yield from line.wrap(console, width)
+
+
+def print_tree(console, tasks, today, progress, totals):
+    rows = tree_rows(tasks, console.width)
+    for index, (task, indent, branch, prefix, has_children) in enumerate(rows):
+        if index:
+            console.print(Text(indent + ("│" if branch else ""), "dim"))
+        width = max(1, console.width - len(prefix) - 2)
+        badge = tree_badge(progress.get(task.id), width)
+        inline = bool(badge) and width >= badge.cell_len + 10
+        title_width = width - badge.cell_len - 2 if inline else width
+        finished = task.status == Status.DONE
+        color = get_priority_color(task.priority) if task.priority else "default"
+        icon = Text(SYMBOL[task.status] + " ", "green" if finished else color)
+        title = Text(task.title, "dim" if finished else "bold")
+        for i, part in enumerate(title.wrap(console, title_width)):
+            part.rstrip()
+            if i == 0:
+                line = Text.assemble((indent + branch, "dim"), icon, part)
+                if inline:
+                    line.append(" " * (width - part.cell_len - badge.cell_len)).append(
+                        badge
+                    )
+            else:
+                line = Text.assemble((prefix + "  ", "dim"), part)
+            console.print(line)
+
+        parts = tree_details(task, today, totals.get(task.id, task.time_spent))
+        if badge and not inline:
+            parts.append(badge)
+        lead = prefix + ("│ " if has_children else "  ")
+        for part in detail_lines(console, parts, width):
+            console.print(Text(lead, "dim").append(part))
+
+
+def print_tasks(
+    tasks: list[Task], file, name: str, view: str, progress, root_id=None, totals=None
+):
     console = Console(file=file)
     today = date.today()
     if view == "tree":
-        console.print(task_tree(tasks, name, today, root_id))
+        if root_id is None:
+            print_header(console, tasks, name, view)
+            console.print(Rule(style="dim"))
+            console.print()
+        print_tree(console, tasks, today, progress, totals or {})
     elif view == "table":
         console.print(traditional_table(tasks, name, progress, today, console.width))
     else:

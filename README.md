@@ -42,7 +42,7 @@ inspect it, Enter to start it, or `?` to see the shortcuts. Use
 | Remove inactive list and its tasks | `devcord lists delete office` | `devcord tables -dl office` |
 
 Pass `-tb NAME` to work in another list without selecting it. Spaces in new
-list names become underscores. Use `-d` to edit a description in your editor.
+list names become underscores. On `add` and `edit`, `-d` edits a description.
 Use `-p 0` to clear a priority, or choose 1 through 5. See `devcord legend`.
 
 ### Task list views
@@ -60,11 +60,10 @@ All views work with `list --today`, `list --week` and `tasks -l`. A bare `--tabl
 the table layout. The existing `--table Lab` still selects the Lab list.
 Combine them with `devcord list -tb Lab --table` or `devcord list --table Lab -o table`.
 
-The header counts the displayed tasks and their recorded time. Child tasks
-do not contribute to parent time. A badge such as `1/3` counts completed
-direct subtasks out of all direct subtasks, including those hidden by filters.
-The priority color and description marker are explained in `devcord legend`.
-Narrow terminals hide less important columns to leave room for titles.
+The header counts the displayed tasks and sums their own recorded minutes once.
+A badge such as `1/3` counts completed direct subtasks out of all direct
+subtasks, including those hidden by filters. Use `devcord legend` for the
+symbols and priority colors. Narrow terminals leave more room for titles.
 
 To change your default, set `DEVCORD_VIEW` to `grouped`, `compact`, `table` or
 `agenda` in your shell. For example, use `export DEVCORD_VIEW=compact` in an i3
@@ -73,7 +72,34 @@ status groups for one command. `-st` selects the tree for human-readable
 output. JSON always preserves the original order, IDs, dates and minutes,
 regardless of view or terminal width.
 
+### Task trees
+
+Run `devcord list -st` for the current list, or `devcord task -st` to pick
+one task and show its entire subtree. The status icon marks pending (`○`),
+in progress (`▶`) or completed (`✓`). Open tasks use the priority color.
+Completed tasks have a green checkmark and a dimmed title.
+
+```text
+▶ Release                              1/2  ▰▰▱▱▱
+│ Today · #work · 15m · Σ 1h
+│
+└── ○ Review notes
+      Tomorrow · 25m
+```
+
+Here the parent has 15 minutes of its own. The **Σ** total includes those
+minutes, the 25 minutes on Review notes and 20 minutes on a completed child
+hidden by the filter. This total appears only when it differs from the task's
+own time. It never changes the stored minutes or the JSON export.
+
+The tree shows overdue days, Today, Tomorrow and weekday names for the next
+seven days. Later deadlines include the year when needed. Narrow panes keep
+the fraction when the progress bar won't fit. `--compact` applies to flat lists.
+
 ### Dates and filters
+
+- `devcord list -t` shows open tasks due today. `devcord list -t -c` shows
+  tasks completed today, regardless of their deadlines.
 
 - Use `--date 31/12/2026`, `--deadline 2026-12-31` or a signed offset like `-dt +3`.
 - When adding or editing, `--today` and `--week` set the deadline to today or Sunday.
