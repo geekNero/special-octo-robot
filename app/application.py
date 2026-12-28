@@ -1,5 +1,6 @@
 import sqlite3
 import time
+from collections import Counter
 from datetime import date
 
 from .database import list_id, write
@@ -65,6 +66,38 @@ def child_progress(db: sqlite3.Connection, table: str) -> dict[int, tuple[int, i
         (list_id(db, table),),
     )
     return {parent: (done, total) for parent, done, total in rows}
+
+
+def tree_stats(db: sqlite3.Connection, table: str):
+    """Count direct children and sum entire subtrees, including filtered tasks."""
+    rows = db.execute(
+        "SELECT id, parent_id, status, time_spent FROM tasks WHERE list_id=?",
+        (list_id(db, table),),
+    )
+    parents, minutes = {}, {}
+    children, completed = Counter(), Counter()
+    for key, parent, status, spent in rows:
+        parents[key] = parent
+        minutes[key] = spent
+        if parent is not None:
+            children[parent] += 1
+            if status == Status.DONE.value:
+                completed[parent] += 1
+
+    # Roll up each edge exactly once, even for deeply nested or unordered tasks.
+    remaining = children.copy()
+    ready = [key for key in parents if key not in children]
+    while ready:
+        key = ready.pop()
+        parent = parents[key]
+        if parent is not None:
+            minutes[parent] += minutes[key]
+            remaining[parent] -= 1
+            if not remaining[parent]:
+                ready.append(parent)
+
+    progress = {key: (completed[key], count) for key, count in children.items()}
+    return progress, minutes
 
 
 def get_task(db, target: int, task_id: int) -> Task:

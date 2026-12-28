@@ -10,6 +10,7 @@ devcord add "Prepare release" --today -p 4 --label work
 devcord list
 devcord add "Run tests" --subtask
 devcord list --subtasks
+devcord kanban
 devcord edit
 devcord edit -i
 devcord edit --deadline +2
@@ -42,8 +43,43 @@ inspect it, Enter to start it, or `?` to see the shortcuts. Use
 | Remove inactive list and its tasks | `devcord lists delete office` | `devcord tables -dl office` |
 
 Pass `-tb NAME` to work in another list without selecting it. Spaces in new
-list names become underscores. Use `-d` to edit a description in your editor.
+list names become underscores. On `add` and `edit`, `-d` edits a description.
 Use `-p 0` to clear a priority, or choose 1 through 5. See `devcord legend`.
+
+### Interactive Kanban board
+
+Run `devcord kanban` to open the current list or `devcord kanban -tb Lab`
+to open Lab. The board starts with top-level tasks in Pending, In Progress
+and Completed. Completed shows the last seven calendar days, including today.
+Press `v` to see the entire archive. Subtask boards always show all completions.
+
+| Key | Action |
+|---|---|
+| ↑ ↓ or `k` `j` | Select a card in the current column |
+| ← → or `h` `l` | Browse columns without changing tasks |
+| Shift+← Shift+→ or `H` `L` | Move the card one column and follow it |
+| Enter | Start a pending task, complete an active task or reopen a completed task as pending |
+| `p` `i` `c` | Set pending, in progress or completed directly |
+| `s` / Backspace | Open a card's subtasks or return to its parent board |
+| `a` / `A` | Open the add form at this level or under the selected card |
+| Tab | Search and switch lists for this board only |
+| `/` | Search across the visible columns at this level. Enter focuses a match |
+| Space | View task details |
+| `n` `d` `e` `r` `b` `t` | Edit title, deadline, description, priority, label or minutes |
+| `x` | Confirm deletion of a task and its subtasks |
+| `?` / Esc / `q` | Show shortcuts, cancel a dialog or quit the board |
+
+**Moves save immediately.** Moving into Completed completes the entire
+subtree. Moving back to In Progress or reopening affects only the selected
+task. Use `H` and `L` if your terminal intercepts Shift+Arrow.
+
+The add form uses the same shortcuts as `devcord add`, including Tab for
+options and Ctrl-N to create another task. New drafts start pending.
+After Enter, the board follows the new card to its list and level.
+
+At 100 columns or more, cards show detailed metadata and progress bars.
+From 70 to 99 columns, the board condenses the cards. Narrower panes show
+one column at a time with tabs for all three statuses.
 
 ### Task list views
 
@@ -60,11 +96,10 @@ All views work with `list --today`, `list --week` and `tasks -l`. A bare `--tabl
 the table layout. The existing `--table Lab` still selects the Lab list.
 Combine them with `devcord list -tb Lab --table` or `devcord list --table Lab -o table`.
 
-The header counts the displayed tasks and their recorded time. Child tasks
-do not contribute to parent time. A badge such as `1/3` counts completed
-direct subtasks out of all direct subtasks, including those hidden by filters.
-The priority color and description marker are explained in `devcord legend`.
-Narrow terminals hide less important columns to leave room for titles.
+The header counts the displayed tasks and sums their own recorded minutes once.
+A badge such as `1/3` counts completed direct subtasks out of all direct
+subtasks, including those hidden by filters. Use `devcord legend` for the
+symbols and priority colors. Narrow terminals leave more room for titles.
 
 To change your default, set `DEVCORD_VIEW` to `grouped`, `compact`, `table` or
 `agenda` in your shell. For example, use `export DEVCORD_VIEW=compact` in an i3
@@ -73,7 +108,34 @@ status groups for one command. `-st` selects the tree for human-readable
 output. JSON always preserves the original order, IDs, dates and minutes,
 regardless of view or terminal width.
 
+### Task trees
+
+Run `devcord list -st` for the current list, or `devcord task -st` to pick
+one task and show its entire subtree. The status icon marks pending (`○`),
+in progress (`▶`) or completed (`✓`). Open tasks use the priority color.
+Completed tasks have a green checkmark and a dimmed title.
+
+```text
+▶ Release                              1/2  ▰▰▱▱▱
+│ Today · #work · 15m · Σ 1h
+│
+└── ○ Review notes
+      Tomorrow · 25m
+```
+
+Here the parent has 15 minutes of its own. The **Σ** total includes those
+minutes, the 25 minutes on Review notes and 20 minutes on a completed child
+hidden by the filter. This total appears only when it differs from the task's
+own time. It never changes the stored minutes or the JSON export.
+
+The tree shows overdue days, Today, Tomorrow and weekday names for the next
+seven days. Later deadlines include the year when needed. Narrow panes keep
+the fraction when the progress bar won't fit. `--compact` applies to flat lists.
+
 ### Dates and filters
+
+- `devcord list -t` shows open tasks due today. `devcord list -t -c` shows
+  tasks completed today, regardless of their deadlines.
 
 - Use `--date 31/12/2026`, `--deadline 2026-12-31` or a signed offset like `-dt +3`.
 - When adding or editing, `--today` and `--week` set the deadline to today or Sunday.

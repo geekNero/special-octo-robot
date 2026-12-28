@@ -28,6 +28,8 @@ def print_legend():
     table.add_column("Value", justify="center", style="white")
     table.add_row("[#FFFFFF]►", f"[{text_style}]Has description")
     table.add_row("1/3", "1 of 3 direct subtasks completed")
+    table.add_row("▰▰▱▱▱", "Progress on direct subtasks")
+    table.add_row("Σ", "Time on this task and all its descendants")
     for status, symbol in SYMBOL.items():
         table.add_row(f"[{ACCENT[status]}]{symbol}", status.value)
     console.print(table)

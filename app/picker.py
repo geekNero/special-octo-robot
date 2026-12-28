@@ -73,11 +73,7 @@ class Browser:
 
     def _load(self, tasks):
         self.all = {t.id: t for t in tasks}
-        self.tasks = {
-            t.id: t
-            for t in tasks
-            if self.db is None or (t.status == Status.DONE) == self.archive
-        }
+        self.tasks = {t.id: t for t in tasks if self.visible(t)}
         self.children = defaultdict(list)
         for t in self.tasks.values():
             # A status filter can hide the parent of a visible task.
@@ -87,6 +83,9 @@ class Browser:
             if self.db is not None
             else {}
         )
+
+    def visible(self, task):
+        return self.db is None or (task.status == Status.DONE) == self.archive
 
     def level(self, task):
         return task.parent_id if task.parent_id in self.tasks else None
@@ -123,13 +122,16 @@ class Browser:
         if self.parent is not None:
             self.focus(self.tasks[self.parent])
 
+    def searchable(self):
+        return self.tasks.values()
+
     def search(self, query):
         if self.matches is None:
             self.previous = self.index
         self.matches = {}
         self.results = []
         query = query.strip().lower()
-        for task in self.tasks.values():
+        for task in self.searchable():
             positions = match(task.title, query)
             if positions is not None:
                 self.matches[task.id] = positions
@@ -158,10 +160,13 @@ class Browser:
     def update(self, **changes):
         task = self.current
         application.edit_task(self.db, self.table, task.id, **changes)
+        self.refresh(task.id)
+
+    def refresh(self, task_id):
         self._load(load_tasks(self.db, self.table))
         # Edits can reorder siblings or remove the last visible child.
-        if task.id in self.tasks:
-            self.focus(self.tasks[task.id])
+        if task_id in self.tasks:
+            self.focus(self.tasks[task_id])
         elif self.rows:
             self.index = min(self.index, len(self.rows) - 1)
         elif self.parent in self.tasks:
