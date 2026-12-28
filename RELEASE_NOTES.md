@@ -1,4 +1,12 @@
-# Unreleased
+# Devcord 2.2.1
+
+- Pending now uses lavender, In Progress sky blue and Completed mint.
+  A darker selection background improves contrast on highlighted cards.
+- Priorities progress from cool gray (P1) and teal (P2) to gold (P3),
+  orange (P4) and bold coral (P5). Run `devcord legend` to see the colors
+  in your terminal.
+
+# Devcord 2.2.0
 
 - Open `devcord kanban` to browse tasks by status. Move a card with
   Shift+Left/Right or H/L. Press `a` to create a task, `A` to add a subtask,

@@ -175,3 +175,27 @@ def test_tab_arrows_and_empty_board(run, picker):
     assert tasks["Lesson"]["status"] == "In Progress"
     assert tasks["Lesson"]["time_spent"] == 5
     assert tasks["Practice"]["parent_id"] == tasks["Lesson"]["id"]
+
+
+def test_selected_card_colors_are_readable():
+    from app.console_helper import get_priority_color
+    from app.terminal import STYLE
+    from app.views import ACCENT
+
+    def luminance(rgb):
+        # WCAG relative luminance of an sRGB color.
+        channels = [c / 255 for c in bytes.fromhex(rgb)]
+        linear = [
+            c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+            for c in channels
+        ]
+        return sum(c * weight for c, weight in zip(linear, (0.2126, 0.7152, 0.0722)))
+
+    priorities = [get_priority_color(i) for i in range(1, 6)]
+    colors = set()
+    for style in [*ACCENT.values(), *priorities]:
+        attrs = STYLE.get_attrs_for_style_str("class:selected " + style)
+        ratio = (luminance(attrs.color) + 0.05) / (luminance(attrs.bgcolor) + 0.05)
+        assert ratio >= 4.5, style
+        colors.add(attrs.color)
+    assert len(colors) == len(Status) + len(priorities)

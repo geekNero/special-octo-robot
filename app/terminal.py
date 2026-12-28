@@ -62,7 +62,7 @@ q or Esc    Close the picker"""
 STYLE = Style.from_dict(
     {
         "heading": "bg:#183449 #a1edf0 bold",
-        "selected": "bg:#234964 #ffffff bold",
+        "selected": "bg:#20384e #ffffff bold",
         "match": "#ffcf66 bold underline",
         "muted": "#879baa",
         "accent": "#44c9cc bold",

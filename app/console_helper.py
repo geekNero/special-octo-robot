@@ -1,13 +1,14 @@
+"""Priority styles shared by Rich and prompt_toolkit."""
+
+PRIORITY_COLORS = {
+    0: "#ffffff",  # Unset
+    1: "#afbacc",  # Cool gray
+    2: "#62ded2",  # Teal
+    3: "#ffdb70",  # Gold
+    4: "#ffaf5f",  # Orange
+    5: "bold #ff8787",  # Coral
+}
+
+
 def get_priority_color(priority):
-    if priority == 5:
-        return "bold red"
-    elif priority == 4:
-        return "#EE4B2B"
-    elif priority == 3:
-        return "magenta"
-    elif priority == 2:
-        return "blue"
-    elif priority == 1:
-        return "cyan"
-    else:
-        return "#FFFFFF"
+    return PRIORITY_COLORS.get(priority, PRIORITY_COLORS[0])

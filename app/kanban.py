@@ -170,9 +170,9 @@ def card(task, selected, progress, today, width, detailed, height):
     if progress:
         badge = tree_badge(progress, width if detailed else 0).plain
         if detailed:
-            lines.append([(base + "green", badge)])
+            lines.append([(base + ACCENT[Status.DONE], badge)])
         else:
-            meta.insert(0, (base + "green", badge))
+            meta.insert(0, (base + ACCENT[Status.DONE], badge))
 
     if meta:
         info = []

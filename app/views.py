@@ -13,7 +13,11 @@ from .dates import week_bounds
 from .models import Status, Task
 
 SYMBOL = {Status.ACTIVE: "▶", Status.PENDING: "○", Status.DONE: "✓"}
-ACCENT = {Status.ACTIVE: "cyan", Status.PENDING: "yellow", Status.DONE: "green"}
+ACCENT = {
+    Status.PENDING: "#d7afff",
+    Status.ACTIVE: "#87d7ff",
+    Status.DONE: "#80e3ac",
+}
 
 
 def duration(minutes: int) -> str:
@@ -254,7 +258,7 @@ def tree_badge(progress, width):
         if 0 < done < count:
             filled = min(4, max(1, filled))
         badge.append("  ")
-        badge.append("▰" * filled, "green")
+        badge.append("▰" * filled, ACCENT[Status.DONE])
         badge.append("▱" * (5 - filled))
     return badge
 
@@ -314,7 +318,9 @@ def print_tree(console, tasks, today, progress, totals):
         title_width = width - badge.cell_len - 2 if inline else width
         finished = task.status == Status.DONE
         color = get_priority_color(task.priority) if task.priority else "default"
-        icon = Text(SYMBOL[task.status] + " ", "green" if finished else color)
+        icon = Text(
+            SYMBOL[task.status] + " ", ACCENT[Status.DONE] if finished else color
+        )
         title = Text(task.title, "dim" if finished else "bold")
         for i, part in enumerate(title.wrap(console, title_width)):
             part.rstrip()
