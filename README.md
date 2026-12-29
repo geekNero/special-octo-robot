@@ -1,7 +1,9 @@
 # Devcord
 
 Devcord is an offline task manager for Python 3.10+. It stores tasks in SQLite
-under `~/.devcord/data.db`. It needs no account, network access or background service.
+under `~/.devcord/data.db`. Local use needs no account, network access or
+background service. Optional [manual Gmail sync](docs/email-sync.md) exchanges
+encrypted edits across devices.
 
 ## Quick start
 
@@ -24,6 +26,18 @@ and press Enter, or press Tab to choose options before creating the task.
 Run `devcord edit` to browse open tasks. Highlight a task and press Space to
 inspect it, Enter to start it, or `?` to see the shortcuts. Use
 `devcord edit --archive` to find a completed task and press Enter to reopen it.
+
+## Optional Gmail sync
+
+Install this checkout with `python -m pip install '.[sync]'`. Start with the
+device whose lists you want to share. Run `devcord sync setup` on each device
+and keep the generated recovery key safe. Joining an existing workspace
+replaces local lists after backup. Read the [setup and recovery guide](docs/email-sync.md)
+before connecting a second device.
+
+Run `devcord sync` before switching devices and again on the receiving device.
+Use `devcord sync status` to check the local queue. All lists sync, and each
+device keeps its own selection.
 
 ## Command reference
 

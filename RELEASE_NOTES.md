@@ -1,3 +1,13 @@
+# Unreleased
+
+- Optional manual Gmail sync shares all lists using encrypted messages.
+  Run `devcord sync setup` to begin. See [the setup guide](docs/email-sync.md)
+  for backup, recovery key and device enrollment instructions.
+- Offline edits to the same field use the latest timestamp. Time adjustments
+  accumulate. Conflicting deletions stop replay to protect local edits.
+- The database upgrades to schema 2 with a verified backup. Earlier releases
+  cannot open the upgraded database.
+
 # Devcord 2.2.1
 
 - Pending now uses lavender, In Progress sky blue and Completed mint.

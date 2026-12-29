@@ -9,11 +9,49 @@ STATUS_FIELDS = ("status", "completed_at")
 
 
 def device_id(db):
-    row = db.execute("SELECT value FROM sync_metadata WHERE key='device_id'").fetchone()
-    return row[0] if row else None
+    return metadata(db, "device_id")
+
+
+def metadata(db, key, default=None):
+    row = db.execute("SELECT value FROM sync_metadata WHERE key=?", (key,)).fetchone()
+    return row[0] if row else default
+
+
+def put(db, key, value):
+    db.execute(
+        """INSERT INTO sync_metadata(key,value) VALUES(?,?)
+                  ON CONFLICT(key) DO UPDATE SET value=excluded.value""",
+        (key, value),
+    )
+
+
+def stamp(op):
+    return [op["created_at"], op["device_id"], op["sequence"]]
+
+
+def field_key(entity, field):
+    return f"field:{entity}:{field}"
+
+
+def newer(db, op, field):
+    key = field_key(op["entity_uuid"], field)
+    return stamp(op) > json.loads(metadata(db, key, "[]"))
+
+
+def remember(db, op):
+    # A local edit must sort after every edit already observed on this device.
+    if op["created_at"] > int(metadata(db, "clock", "0")):
+        put(db, "clock", op["created_at"])
+    fields = {"list.rename": ["name"], "task.status": ["status"]}.get(op["kind"], ())
+    if op["kind"] == "task.update":
+        fields = op["payload"]["after"]
+    for field in fields:
+        if newer(db, op, field):
+            put(db, field_key(op["entity_uuid"], field), json.dumps(stamp(op)))
 
 
 def store(db, operation, state):
+    remember(db, operation)
     db.execute(
         """INSERT INTO sync_operations
         (device_id,sequence,kind,entity_uuid,payload,created_at,state)
@@ -43,7 +81,7 @@ def record(db, kind, entity_uuid, **payload):
             kind=kind,
             entity_uuid=entity_uuid,
             payload=payload,
-            created_at=int(time.time()),
+            created_at=max(time.time_ns(), int(metadata(db, "clock", "0")) + 1),
         ),
         "pending",
     )
@@ -103,6 +141,9 @@ def edited_tasks(db, target, task_id, before, subtree):
         for kind, fields in (("task.update", FIELDS), ("task.status", STATUS_FIELDS)):
             changed = [k for k in fields if old[k] != new[k]]
             if changed:
+                if kind == "task.status":
+                    # A status and its completion date are one logical value.
+                    changed = STATUS_FIELDS
                 record(
                     db,
                     kind,

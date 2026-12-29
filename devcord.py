@@ -590,3 +590,43 @@ list_command("delete", "delete", "Delete an inactive list and its tasks.")
 def rename(ctx, name, new_name):
     """Rename a list."""
     ctx.invoke(tables, name=name, new_name=new_name)
+
+
+@cli.group(name="sync", invoke_without_command=True)
+@click.pass_context
+def sync_command(ctx):
+    """Exchange encrypted changes with Gmail for all lists.
+
+    Run setup on each device first. With no subcommand, download remote
+    changes and upload pending operations. Requires the sync extra.
+    """
+    if ctx.invoked_subcommand is None:
+        from app import sync_cli
+
+        sync_cli.run(connection())
+
+
+@sync_command.command("setup")
+@click.option("--account", help="Gmail address to use for synchronization.")
+@click.option("--remember", is_flag=True, help="Store credentials in the OS keyring.")
+def sync_setup(account, remember):
+    """Initialize or join the encrypted workspace in Gmail's Devcord label."""
+    from app import sync_cli
+
+    sync_cli.setup(connection(), account, remember)
+
+
+@sync_command.command("status")
+def sync_status():
+    """Show local configuration and pending operations without contacting Gmail."""
+    from app import sync_cli
+
+    sync_cli.status(connection())
+
+
+@sync_command.command("snapshot")
+def sync_snapshot():
+    """Sync and publish a verified snapshot, retaining a fallback."""
+    from app import sync_cli
+
+    sync_cli.run(connection(), force_snapshot=True)

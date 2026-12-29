@@ -24,6 +24,9 @@ dependencies = [
     "prompt-toolkit>=3.0.43,<4",
 ]
 
+[project.optional-dependencies]
+sync = ["cryptography>=43", "IMAPClient>=3,<4", "keyring>=25"]
+
 [project.urls]
 Homepage = "https://github.com/geekNero/special-octo-robot.git"
 

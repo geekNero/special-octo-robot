@@ -19,29 +19,28 @@ class Conflict(ValueError):
 def enable(db, *, baseline=None):
     """Start journaling on a new device after restoring a shared baseline."""
     with database.write(db):
-        device = journal.device_id(db)
-        if device:
-            if baseline is not None:
-                raise ValueError("Cannot replace the checkpoint of an active device.")
-            return device
-        device = str(uuid4())
-        db.execute(
-            "INSERT INTO sync_metadata(key,value) VALUES('device_id',?)", (device,)
-        )
-        for source, sequence in {**(baseline or {}), device: 0}.items():
-            UUID(source)
-            if type(sequence) is not int or sequence < 0:
-                raise ValueError("Invalid snapshot checkpoint.")
-            set_checkpoint(db, source, sequence)
+        return register(db, baseline)
+
+
+def register(db, baseline=None):
+    """Register inside an existing setup transaction."""
+    device = journal.device_id(db)
+    if device:
+        if baseline is not None:
+            raise ValueError("Cannot replace the checkpoint of an active device.")
         return device
+    device = str(uuid4())
+    db.execute("INSERT INTO sync_metadata(key,value) VALUES('device_id',?)", (device,))
+    for source, sequence in {**(baseline or {}), device: 0}.items():
+        UUID(source)
+        if type(sequence) is not int or sequence < 0:
+            raise ValueError("Invalid snapshot checkpoint.")
+        set_checkpoint(db, source, sequence)
+    return device
 
 
 def set_checkpoint(db, source, sequence):
-    db.execute(
-        """INSERT INTO sync_metadata(key,value) VALUES(?,?)
-                  ON CONFLICT(key) DO UPDATE SET value=excluded.value""",
-        (f"through:{source}", sequence),
-    )
+    journal.put(db, f"through:{source}", sequence)
 
 
 def checkpoint(db):
@@ -93,40 +92,44 @@ def existing(db, op):
 
 def replay(db, batch):
     """Apply an ordered batch once, or leave the entire batch unapplied."""
-    applied = 0
     with database.write(db):
-        device = journal.device_id(db)
-        if not device:
-            raise ValueError("Sync is disabled.")
-        through = checkpoint(db)
-        for op in batch:
-            source = op["device_id"]
-            UUID(source)
-            UUID(op["entity_uuid"])
-            if (
-                type(op["sequence"]) is not int
-                or op["sequence"] <= 0
-                or type(op["created_at"]) is not int
-            ):
-                raise ValueError("Invalid sequence or timestamp.")
-            previous = existing(db, op)
-            if previous:
-                if previous != op:
-                    raise Conflict("Operation ID reused with different data.")
-                continue
-            last = through.get(source, 0)
-            if op["sequence"] <= last:
-                # The baseline covers this operation even if its log was pruned.
-                continue
-            if source == device:
-                raise Conflict("Unknown operation from this device.")
-            if op["sequence"] != last + 1:
-                raise Conflict("Missing earlier operations. Retry in sequence.")
-            apply(db, op)
-            journal.store(db, op, "received")
-            through[source] = op["sequence"]
-            set_checkpoint(db, source, op["sequence"])
-            applied += 1
+        return replay_in_transaction(db, batch)
+
+
+def replay_in_transaction(db, batch):
+    applied = 0
+    device = journal.device_id(db)
+    if not device:
+        raise ValueError("Sync is disabled.")
+    through = checkpoint(db)
+    for op in batch:
+        source = op["device_id"]
+        UUID(source)
+        UUID(op["entity_uuid"])
+        if (
+            type(op["sequence"]) is not int
+            or op["sequence"] <= 0
+            or type(op["created_at"]) is not int
+        ):
+            raise ValueError("Invalid sequence or timestamp.")
+        previous = existing(db, op)
+        if previous:
+            if previous != op:
+                raise Conflict("Operation ID reused with different data.")
+            continue
+        last = through.get(source, 0)
+        if op["sequence"] <= last:
+            # The baseline covers this operation even if its log was pruned.
+            continue
+        if source == device:
+            raise Conflict("Unknown operation from this device.")
+        if op["sequence"] != last + 1:
+            raise Conflict("Missing earlier operations. Retry in sequence.")
+        apply(db, op)
+        journal.store(db, op, "received")
+        through[source] = op["sequence"]
+        set_checkpoint(db, source, op["sequence"])
+        applied += 1
     return applied
 
 
@@ -137,7 +140,8 @@ def lookup(db, table, entity):
     return row
 
 
-def change_list(db, kind, entity, data):
+def change_list(db, op):
+    kind, entity, data = op["kind"], op["entity_uuid"], op["payload"]
     if kind == "list.create":
         db.execute(
             "INSERT INTO task_lists(name,uuid) VALUES(?,?)", (data["name"], entity)
@@ -145,8 +149,8 @@ def change_list(db, kind, entity, data):
         return
     row = lookup(db, "task_lists", entity)
     if kind == "list.rename":
-        if row["name"] not in (data["before"], data["after"]):
-            raise Conflict("List was renamed independently.")
+        if not journal.newer(db, op, "name"):
+            return
         db.execute("UPDATE task_lists SET name=? WHERE uuid=?", (data["after"], entity))
     elif kind == "list.delete":
         rows = journal.task_rows(db, row["id"])
@@ -202,15 +206,22 @@ def create_task(db, entity, data):
     )
 
 
-def change_fields(db, task, kind, data, timestamp):
+def change_fields(db, task, op, timestamp):
+    kind, data = op["kind"], op["payload"]
     before, after = data["before"], data["after"]
     fields = journal.STATUS_FIELDS if kind == "task.status" else journal.FIELDS
     if not after or before.keys() != after.keys() or not after.keys() <= set(fields):
         raise ValueError("Invalid task fields.")
     validate_fields(after)
-    for key, value in after.items():
-        if task[key] not in (before[key], value):
-            raise Conflict(f"Concurrent edits to {key}.")
+    if kind == "task.status":
+        if set(after) != set(journal.STATUS_FIELDS):
+            raise ValueError("Incomplete status change.")
+        if not journal.newer(db, op, "status"):
+            return
+    else:
+        after = {k: v for k, v in after.items() if journal.newer(db, op, k)}
+        if not after:
+            return
     if "title" in after or ("status" in after and after["status"] != Status.DONE):
         application.check_title(
             db,
@@ -230,18 +241,19 @@ def change_fields(db, task, kind, data, timestamp):
 def apply(db, op):
     kind, entity, data = op["kind"], op["entity_uuid"], op["payload"]
     if kind.startswith("list."):
-        return change_list(db, kind, entity, data)
+        return change_list(db, op)
     if kind == "task.create":
         return create_task(db, entity, data)
     task = lookup(db, "tasks", entity)
+    timestamp = op["created_at"] // 1_000_000_000
     if kind in ("task.update", "task.status"):
-        change_fields(db, task, kind, data, op["created_at"])
+        change_fields(db, task, op, timestamp)
     elif kind == "task.time_adjust":
         if type(data["minutes"]) is not int:
             raise ValueError("Expected a whole number of minutes.")
         db.execute(
             "UPDATE tasks SET time_spent=time_spent+?,updated_at=? WHERE uuid=?",
-            (data["minutes"], op["created_at"], entity),
+            (data["minutes"], timestamp, entity),
         )
     elif kind == "task.delete":
         members = journal.task_rows(db, task["list_id"], task["id"], True)

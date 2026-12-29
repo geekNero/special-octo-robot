@@ -169,7 +169,7 @@ def test_delete_selected_list_chooses_local_fallback(db, peer):
     assert database.current_list(peer) == "Second"
 
 
-@pytest.mark.parametrize("delete", ["task", "list", None])
+@pytest.mark.parametrize("delete", ["task", "list"])
 def test_conflicting_batch_preserves_local_edits_and_rolls_back(db, peer, delete):
     database.change_list(db, "add", "Lab")
     application.add_task(db, "Lab", "Shared")
@@ -178,10 +178,8 @@ def test_conflicting_batch_preserves_local_edits_and_rolls_back(db, peer, delete
     application.add_task(db, "tasks", "Also rolled back")
     if delete == "list":
         database.change_list(db, "delete", "Lab")
-    elif delete == "task":
-        application.edit_task(db, "Lab", 1, delete=True)
     else:
-        application.edit_task(db, "Lab", 1, title="Remote")
+        application.edit_task(db, "Lab", 1, delete=True)
     with pytest.raises(sync.Conflict):
         sync.replay(peer, sync.pending(db))
     assert application.list_tasks(peer, "tasks") == []
@@ -239,3 +237,40 @@ def test_checkpoint_resumes_without_historical_operations(db, tmp_path):
         assert sync.checkpoint(restored)[source] == 3
         with pytest.raises(ValueError):
             sync.enable(restored, baseline=baseline)
+
+
+def test_latest_write_wins_per_field_and_time_is_additive(db, peer, monkeypatch):
+    application.add_task(db, "tasks", "Shared")
+    deliver(db, peer)
+    ticks = iter(range(2_000_000_000_000_000_000, 2_000_000_000_000_000_100))
+    monkeypatch.setattr(journal.time, "time_ns", lambda: next(ticks))
+    application.edit_task(
+        db, "tasks", 1, title="First", label="keep", minutes=60, status=Status.ACTIVE
+    )
+    application.edit_task(peer, "tasks", 1, title="Last", minutes=5, status=Status.DONE)
+    deliver(peer, db)
+    deliver(db, peer)
+    for conn in (db, peer):
+        item = application.get_task(conn, 1, 1)
+        assert (item.title, item.label, item.time_spent, item.status) == (
+            "Last",
+            "keep",
+            65,
+            Status.DONE,
+        )
+        assert conn.execute("SELECT completed_at FROM tasks").fetchone()[0]
+    # Even a clock that jumps backwards must not lose a subsequent local edit.
+    monkeypatch.setattr(journal.time, "time_ns", lambda: 1)
+    application.edit_task(db, "tasks", 1, title="New", status=Status.PENDING)
+    deliver(db, peer)
+    assert application.get_task(peer, 1, 1).title == "New"
+    assert peer.execute("SELECT completed_at FROM tasks").fetchone()[0] is None
+
+
+def test_ties_converge_independent_of_delivery_order(db, peer, monkeypatch):
+    monkeypatch.setattr(journal.time, "time_ns", lambda: 2000000000000000000)
+    database.change_list(db, "rename", "tasks", "Desktop")
+    database.change_list(peer, "rename", "tasks", "Laptop")
+    deliver(db, peer)
+    deliver(peer, db)
+    assert database.current_list(db) == database.current_list(peer)
