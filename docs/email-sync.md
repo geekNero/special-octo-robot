@@ -67,11 +67,8 @@ The service exchanges changes on startup, listens for Gmail IMAP IDLE
 notifications and renews IDLE every 25 minutes. It checks SQLite every five
 minutes for unsent work, including edits in long-running Kanban, Add and Edit
 sessions. Direct edits and exiting a changed interactive session request
-an immediate upload. **Only saved edits sync.** Unsaved drafts stay in the
-current screen. A manual sync or incoming change can also flush the queue early.
-
-The listener writes incoming changes to SQLite. Open views do not yet refresh
-automatically. Reopen a view before editing tasks changed on another device.
+an immediate upload. **Only saved edits sync.** A manual sync or incoming
+change can also flush the queue early.
 If you need to know an upload has finished before switching devices, run
 `devcord sync` and confirm the pending count is zero.
 
@@ -82,6 +79,26 @@ carries local requests, and a file lock prevents duplicate workers. Both live
 under `~/.devcord/run` or a private per-user directory in `/tmp` for long paths.
 The process exits on shutdown and can restart on the next regular command.
 Other platforms can continue to use manual sync.
+
+## Live refresh
+
+On a configured device, Kanban, Edit, Add and the single-action pickers
+check SQLite every half second for newly applied remote operations. This
+works with both the listener and a manual sync in another terminal.
+The screens make no Gmail requests. Local saves, upload acknowledgements
+and listener status updates do not interrupt typing.
+
+- A card follows its task to a new column. Searches, subtask levels and
+  selection stay in place when possible. A renamed list stays open. If a
+  list is removed, the screen falls back to the local active list.
+- An edit to a task that changed or disappeared is cancelled. Incoming
+  changes also cancel any open delete confirmation. Press Enter or Esc to
+  dismiss the notice, then review the refreshed task before editing again.
+- Add keeps your draft, including when opened from Kanban. If the parent
+  or destination list disappears, Devcord clears the parent and shows a
+  notice. Check the destination before creating the task.
+- If a sync arrives just as you submit a change, Devcord skips the stale
+  action. Review the refreshed screen and repeat the action if needed.
 
 ## Conflicts and retries
 
@@ -123,5 +140,5 @@ they carry just the Devcord label and the server supports IMAP MOVE.
 Devcord never empties Trash. Offline devices, extra labels and Gmail's Trash
 retention can increase storage. Local operation history is retained.
 
-Run `python -m pytest -q tests/test_sync.py tests/test_mail_sync.py tests/test_listener.py` to exercise
+Run `python -m pytest -q tests/test_sync.py tests/test_mail_sync.py tests/test_listener.py tests/test_live_sync.py` to exercise
 the offline and simulated Gmail workflows without a real mailbox.

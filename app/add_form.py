@@ -14,7 +14,7 @@ from prompt_toolkit.layout import (
 )
 from prompt_toolkit.widgets import Frame, TextArea
 
-from . import application
+from . import application, database
 from .console_helper import get_priority_color
 from .models import Status
 from .picker import Browser, load_tasks
@@ -59,6 +59,7 @@ class AddForm(TaskScreen):
         self.created = None
         self.db = db
         self.table = table
+        self.list_uuid = database.list_uuid(db, table)
         self.draft = draft
         self.subtask = subtask
         self.parent = ""
@@ -93,6 +94,36 @@ class AddForm(TaskScreen):
             self.select("s")
         elif desc:
             self.start_description()
+
+    def reload(self):
+        name = database.list_name(self.db, self.list_uuid)
+        self.notice = "Synced"
+        self.error = ""
+        if name is None:
+            self.table = database.current_list(self.db)
+            self.list_uuid = database.list_uuid(self.db, self.table)
+            self.parent = ""
+            self.draft.parent_id = None
+            self.synced_notice(
+                f"List removed. Review the new destination ({self.table}) before creating."
+            )
+            return
+        self.table = name
+        if self.draft.parent_id is not None:
+            tasks = Browser(load_tasks(self.db, self.table), self.table)
+            if self.draft.parent_id not in tasks.tasks:
+                self.parent = ""
+                self.draft.parent_id = None
+                self.synced_notice(
+                    "Parent removed. Review the destination before creating."
+                )
+                return
+            tasks.focus(tasks.tasks[self.draft.parent_id])
+            self.set_parent(tasks)
+        if self.popup == " ":
+            self.field.text = self.preview()
+        else:
+            self.reload_choices()
 
     def start_description(self):
         self.prompt_description = False
@@ -227,7 +258,13 @@ class AddForm(TaskScreen):
             self.select("s")
             return
         title = self.title.text
-        task_id = application.add_task(self.db, self.table, title, **asdict(self.draft))
+        task_id = application.add_task(
+            self.db,
+            self.table,
+            title,
+            expected=(self.host or self).remote,
+            **asdict(self.draft),
+        )
         self.created = (self.table, task_id)
         if not again:
             self.finish(self.created)
@@ -286,6 +323,7 @@ class AddForm(TaskScreen):
             self.set_parent(browser)
         elif browser.current.title != self.table:
             self.table = browser.current.title
+            self.list_uuid = browser.current.id
             self.draft.parent_id = None
             self.parent = ""
 

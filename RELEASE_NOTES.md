@@ -5,7 +5,9 @@
   through IMAP IDLE, uploads saved edits every five minutes while working,
   and flushes on exit. Use `devcord sync disable` for manual-only sync.
 - Added `sync start`, `sync stop`, `sync log` and `sync status --json`.
-  Reopen interactive screens to see remote changes.
+- Kanban, Edit, Add and task pickers now refresh as remote changes arrive.
+  Searches and Add drafts stay open. Devcord cancels stale edits and
+  pending delete confirmations before they can affect another task.
 - Optional Gmail sync shares all lists using encrypted messages.
   Run `devcord sync setup` to begin. See [the setup guide](docs/email-sync.md)
   for backup, recovery key and device enrollment instructions.

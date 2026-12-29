@@ -9,6 +9,7 @@ from datetime import date
 from uuid import UUID, uuid4
 
 from . import application, database, journal
+from .journal import checkpoint
 from .models import Status
 
 
@@ -41,16 +42,6 @@ def register(db, baseline=None):
 
 def set_checkpoint(db, source, sequence):
     journal.put(db, f"through:{source}", sequence)
-
-
-def checkpoint(db):
-    """Highest contiguous sequence per source. Read alongside data in one snapshot."""
-    return {
-        key.removeprefix("through:"): int(value)
-        for key, value in db.execute(
-            "SELECT key,value FROM sync_metadata WHERE key GLOB 'through:*'"
-        )
-    }
 
 
 def unpack(row):

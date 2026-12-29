@@ -43,8 +43,10 @@ keep synchronization manual. All lists sync. Each device keeps its own
 selection.
 
 Check `devcord sync status` for the connection state and pending changes.
-Run `devcord sync` to wait for an exchange before shutting down. Reopen
-interactive views to see changes received while they were open.
+Run `devcord sync` to wait for an exchange before shutting down. Kanban,
+Edit, Add and task pickers refresh automatically when incoming changes
+reach the local database. If the task you are editing changes, Devcord
+discards the unsaved field and shows a notice.
 
 ## Command reference
 

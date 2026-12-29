@@ -112,16 +112,19 @@ def test_reopening_and_relative_dates(run):
     assert len(json.loads(run("list", "--date", "+1", "--json").output)) == 1
 
 
-def test_explicit_actions_pick_only_once(run, monkeypatch):
+def test_explicit_actions_pick_only_once(run, monkeypatch, picker):
+    from app.picker import choose
+
     run("add", "First")
     run("add", "Second")
     menus = []
 
-    def pick(items, title):
+    def pick(db, title, archive):
         menus.append(title)
-        return next(i.id for i in items if i.title == "Second")
+        return choose(db, title, archive)
 
     monkeypatch.setattr("app.picker.choose", pick)
+    picker("Sec\r")
     run("edit", "--priority", "0")
     run("task", "-n", "Renamed")
     assert menus == ["tasks", "tasks"]

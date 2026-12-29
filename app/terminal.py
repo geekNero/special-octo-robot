@@ -1,5 +1,6 @@
 """Interactive task picker. Imported only for terminal sessions."""
 
+import asyncio
 import sqlite3
 from datetime import date
 
@@ -22,11 +23,13 @@ from prompt_toolkit.styles import Style
 from prompt_toolkit.widgets import Frame, TextArea
 from rich.cells import cell_len, set_cell_size
 
-from . import database
+from . import database, journal
 from .console_helper import get_priority_color
 from .models import Status
-from .picker import NEXT, Browser, ListChoice, deadline
+from .picker import NEXT, Browser, deadline, list_choices, load_tasks
 from .views import SYMBOL, due, duration
+
+REFRESH_INTERVAL = 0.5
 
 FIELDS = {
     "n": ("Rename", "title"),
@@ -162,6 +165,9 @@ class TaskScreen:
                 width=self.dialog_width,
             )
             return
+        self.remote = (
+            journal.remote_checkpoint(self.db) if self.db is not None else None
+        )
         self.app = Application(
             layout=Layout(self.container, focused_element=focus),
             style=STYLE,
@@ -175,10 +181,51 @@ class TaskScreen:
 
             if service.automatic(self.db):
                 service.notify("window")
+        if self.remote is not None:
+            self.app.pre_run_callables.append(
+                lambda: self.app.create_background_task(self.watch_sync())
+            )
         try:
             return self.app.run(set_exception_handler=False)
         except (EOFError, KeyboardInterrupt):
             return None
+
+    async def watch_sync(self):
+        # Run on the input loop so a reload never interrupts a key handler.
+        while True:
+            await asyncio.sleep(REFRESH_INTERVAL)
+            try:
+                self.check_sync()
+            except sqlite3.OperationalError as error:
+                # Keep the last view usable and retry on the next tick.
+                self.error = self.notice = f"Refresh delayed · {error}"
+                self.app.invalidate()
+
+    def check_sync(self):
+        if self.remote is None:
+            return False
+        with database.read(self.db):
+            latest = journal.remote_checkpoint(self.db)
+            if latest == self.remote:
+                return False
+            self.reload()
+            self.remote = latest
+        self.app.invalidate()
+        return True
+
+    def synced_notice(self, message):
+        # Capture typing until dismissal. Leftover field input must never turn
+        # into shortcuts on the next selected task.
+        if self.popup:
+            self.close_popup()
+        self.show_popup("sync", "Synced", message)
+
+    def reload_choices(self):
+        if self.popup == "L":
+            self.choices.reload(self.query.text, lists=list_choices(self.db))
+        elif self.popup == "s":
+            self.choices.table = self.table
+            self.choices.reload(self.query.text)
 
     @property
     def width(self):
@@ -211,7 +258,7 @@ class TaskScreen:
         self.show_popup(key, title, text)
 
     def show_popup(self, key, title, text):
-        readonly = key in (" ", "?", "x", "r")
+        readonly = key in (" ", "?", "x", "r", "sync")
         self.popup = key
         self.error = ""
         multiline = readonly or key == "e"
@@ -227,7 +274,7 @@ class TaskScreen:
             self.field.buffer.cursor_position = len(text)
             self.field.buffer.on_text_changed += self.clear_error
         body = HSplit([self.field, line(self.hint, "class:accent")])
-        height = {" ": 16, "?": 23, "x": 7, "r": 5, "e": 10}.get(key, 4)
+        height = {"sync": 6, " ": 16, "?": 23, "x": 7, "r": 5, "e": 10}.get(key, 4)
         self.show_float(body, title, height, self.field)
 
     def show_float(self, body, title, height, focus, width=62):
@@ -243,10 +290,8 @@ class TaskScreen:
         self.app.layout.focus(focus)
 
     def select_list(self, db, table, title):
-        names = database.list_names(db)
-        choices = Browser([ListChoice(i, name) for i, name in enumerate(names)], table)
-        if table in names:
-            choices.index = names.index(table)
+        choices = Browser(list_choices(db), table)
+        choices.focus(choices.tasks[database.list_uuid(db, table)])
         self.show_choices("L", title, choices)
 
     def show_choices(self, key, title, choices):
@@ -306,6 +351,8 @@ class TaskScreen:
     def hint(self):
         if self.error:
             return [("class:error", self.error)]
+        if self.popup == "sync":
+            return "Enter or Esc to continue"
         if self.popup in (" ", "?"):
             return "↑↓ Scroll   Esc Close"
         if self.popup == "x":
@@ -371,16 +418,29 @@ class TaskScreen:
 
     def handle(self, event):
         key = event.key_sequence[-1].key
-        self.notice = self.error = ""
+        root = self.host or self
         try:
+            if root.check_sync():
+                # This key targeted the previous view. Don't send it to the
+                # replacement row or dismiss a newly opened sync notice.
+                if not self.popup:
+                    self.notice = "Synced · Action skipped, please retry"
+                elif self.popup in FIELDS:
+                    self.error = "Synced · Review and try again"
+                return
+            self.notice = self.error = ""
             self.press(key)
+        except database.RemoteChange:
+            root.check_sync()
         except (ValueError, OverflowError, sqlite3.Error) as error:
             self.error = str(error)
             if not self.popup:
                 self.notice = self.error
 
     def popup_key(self, key):
-        if self.popup in ("s", "L"):
+        if self.popup == "sync" and key == Keys.Enter:
+            self.close_popup()
+        elif self.popup in ("s", "L"):
             self.choose(key)
         elif self.popup == "x" and key == "y":
             self.save(delete=True)
@@ -397,10 +457,10 @@ class TaskScreen:
 class Picker(TaskScreen):
     help_text = HELP
 
-    def __init__(self, browser: Browser):
+    def __init__(self, browser: Browser, *, editing=True):
         self.browser = browser
         self.db = browser.db
-        self.editing = browser.db is not None
+        self.editing = editing and browser.db is not None
         self.search = TextArea(multiline=False, prompt=" / ", style="class:field")
         self.search.buffer.on_text_changed += self.filter
         self.listing = Window(
@@ -416,6 +476,44 @@ class Picker(TaskScreen):
             ]
         )
         super().__init__(body, self.listing)
+
+    def replacement(self, table):
+        return Browser(
+            load_tasks(self.db, table), table, db=self.db, archive=self.browser.archive
+        )
+
+    def reload(self):
+        b = self.browser
+        previous = b.current
+        table = database.list_name(self.db, b.list_uuid)
+        if table is None:
+            searching = self.searching
+            self.browser = b = self.replacement(database.current_list(self.db))
+            if searching:
+                b.search(self.search.text)
+        else:
+            b.table = table
+            b.reload(self.search.text)
+        self.notice = "Synced" if table else f"List removed · Showing {b.table}"
+        self.error = ""
+        lost_selection = previous and (
+            not table or not b.current or b.current.id != previous.id
+        )
+        if self.popup == "add":
+            self.form.reload()
+        elif self.popup == "L":
+            self.reload_choices()
+        elif self.popup == "x":
+            self.synced_notice("Tasks changed. Delete cancelled.")
+        elif not self.popup and not self.editing and lost_selection:
+            self.synced_notice("Selection changed. Review the task before selecting.")
+        elif self.popup in FIELDS or self.popup == " ":
+            if lost_selection:
+                self.synced_notice("The task is no longer in this view.")
+            elif self.popup == " ":
+                self.field.text = self.details(b.current)
+            elif b.current != previous:
+                self.synced_notice("Task changed. Unsaved edit discarded.")
 
     @property
     def searching(self):
@@ -535,7 +633,7 @@ class Picker(TaskScreen):
 
     def save(self, **changes):
         task = self.browser.current
-        self.browser.update(**changes)
+        self.browser.update(expected=self.remote, **changes)
         if self.popup:
             self.close_popup()
         result = "Deleted" if "delete" in changes else "Saved"

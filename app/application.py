@@ -133,8 +133,9 @@ def add_task(
     deadline=None,
     priority=0,
     label=None,
+    expected=None,
 ) -> int:
-    with write(db):
+    with write(db, expected=expected):
         target = list_id(db, table)
         if parent_id is not None:
             get_task(db, target, parent_id)
@@ -178,8 +179,9 @@ def edit_task(
     clear_deadline=False,
     minutes: int = 0,
     delete=False,
+    expected=None,
 ):
-    with write(db):
+    with write(db, expected=expected):
         target = list_id(db, table)
         task = get_task(db, target, task_id)
         subtree = delete or status == Status.DONE

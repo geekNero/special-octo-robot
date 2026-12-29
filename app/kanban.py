@@ -337,6 +337,9 @@ class Kanban(Picker):
             kb.add(key, filter=browsing)(self.handle)
         return kb
 
+    def replacement(self, table):
+        return Board(self.db, table)
+
     def accept_choice(self, browser):
         name = browser.current.title
         if name != self.browser.table:
@@ -377,7 +380,7 @@ class Kanban(Picker):
             self.select_list(b.db, b.table, "Switch list")
         elif key == "a" or (key == "A" and b.current):
             parent = b.parent if key == "a" else b.current.id
-            AddForm(b.db, b.table, Draft(parent_id=parent), host=self)
+            self.form = AddForm(b.db, b.table, Draft(parent_id=parent), host=self)
             self.popup = "add"
         else:
             super().press(key)

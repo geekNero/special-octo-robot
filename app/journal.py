@@ -25,6 +25,26 @@ def put(db, key, value):
     )
 
 
+def checkpoint(db):
+    """Highest contiguous sequence per source. Read alongside data in one snapshot."""
+    return {
+        key.removeprefix("through:"): int(value)
+        for key, value in db.execute(
+            "SELECT key,value FROM sync_metadata WHERE key GLOB 'through:*'"
+        )
+    }
+
+
+def remote_checkpoint(db):
+    """Only committed incoming operations should interrupt a terminal session."""
+    device = device_id(db)
+    if not device:
+        return None
+    sources = checkpoint(db)
+    sources.pop(device, None)
+    return sources
+
+
 def stamp(op):
     return [op["created_at"], op["device_id"], op["sequence"]]
 

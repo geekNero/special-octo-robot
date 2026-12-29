@@ -8,11 +8,28 @@ from .config import read_legacy, retire_legacy
 from .migrations import SCHEMA_VERSION, has_time_column, upgrade
 
 
+class RemoteChange(ValueError):
+    """An incoming sync committed after the user saw the task."""
+
+
 @contextmanager
-def write(db: sqlite3.Connection):
+def read(db):
+    """Keep related reads on one SQLite snapshot, never across user input."""
+    if db.in_transaction:
+        yield
+        return
+    db.execute("BEGIN")
+    with db:
+        yield
+
+
+@contextmanager
+def write(db: sqlite3.Connection, *, expected=None):
     # Lock before reading IDs or validating siblings, including on Python 3.10.
     db.execute("BEGIN IMMEDIATE")
     with db:
+        if expected is not None and journal.remote_checkpoint(db) != expected:
+            raise RemoteChange("Tasks changed during sync. Please retry the edit.")
         yield
 
 
@@ -40,6 +57,18 @@ def current_list(db) -> str:
 
 def list_names(db) -> list[str]:
     return [r[0] for r in db.execute("SELECT name FROM task_lists ORDER BY id")]
+
+
+def list_uuid(db, name):
+    row = db.execute("SELECT uuid FROM task_lists WHERE name=?", (name,)).fetchone()
+    if not row:
+        raise ValueError("Table does not exist.")
+    return row[0]
+
+
+def list_name(db, uuid):
+    row = db.execute("SELECT name FROM task_lists WHERE uuid=?", (uuid,)).fetchone()
+    return row[0] if row else None
 
 
 def list_id(db, name: str) -> int:
