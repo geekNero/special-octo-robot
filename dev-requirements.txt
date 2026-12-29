@@ -1,4 +1,4 @@
--e .
+-e .[sync]
 pre-commit>=3.6.2
 pytest>=8
 ruff>=0.9

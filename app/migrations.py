@@ -1,4 +1,4 @@
-"""Upgrade the one-table-per-list database in a single SQLite transaction."""
+"""Upgrade legacy and current Devcord databases in one SQLite transaction."""
 
 import os
 import sqlite3
@@ -6,10 +6,11 @@ from contextlib import closing
 from datetime import date, datetime
 from pathlib import Path
 from tempfile import mkstemp
+from uuid import uuid4
 
 from .dates import parse_date
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 SCHEMA = (
     """CREATE TABLE task_lists (
         id INTEGER PRIMARY KEY,
@@ -133,20 +134,53 @@ def has_time_column(db: sqlite3.Connection) -> bool:
     return db.execute(sql).fetchone() is not None
 
 
+def add_sync_schema(db):
+    # One migration path for fresh installs, imported lists and schema 1.
+    for table in ("task_lists", "tasks"):
+        db.execute(f"ALTER TABLE {table} ADD COLUMN uuid TEXT NOT NULL DEFAULT ''")
+        rows = db.execute(f"SELECT rowid FROM {table}").fetchall()
+        db.executemany(
+            f"UPDATE {table} SET uuid=? WHERE rowid=?",
+            ((str(uuid4()), row[0]) for row in rows),
+        )
+        db.execute(f"CREATE UNIQUE INDEX {table}_uuid ON {table}(uuid)")
+    db.execute("""CREATE TABLE sync_metadata (
+        key TEXT PRIMARY KEY NOT NULL,
+        value TEXT NOT NULL
+    )""")
+    db.execute("""CREATE TABLE sync_operations (
+        device_id TEXT NOT NULL,
+        sequence INTEGER NOT NULL CHECK(sequence > 0),
+        kind TEXT NOT NULL,
+        entity_uuid TEXT NOT NULL,
+        payload TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        state TEXT NOT NULL CHECK(state IN ('pending','uploaded','received')),
+        PRIMARY KEY(device_id,sequence)
+    )""")
+    db.execute("""CREATE INDEX sync_pending ON sync_operations(sequence)
+        WHERE state='pending'""")
+
+
 def upgrade(db: sqlite3.Connection, path: Path, current: str) -> Path | None:
     version = db.execute("PRAGMA user_version").fetchone()[0]
-    if version == SCHEMA_VERSION:
-        # Development builds already used version 1 before the minutes field
-        # was restored. Never re-import their task lists or guess a backup.
-        if not has_time_column(db):
-            saved = backup(path, "pre-time")
-            db.execute(
-                "ALTER TABLE tasks ADD COLUMN time_spent INTEGER NOT NULL DEFAULT 0"
-            )
-            return saved
-        return None
-    if version != 0:
+    if version not in (0, 1, SCHEMA_VERSION):
         raise ValueError(f"Unsupported database version {version}.")
+    saved = None
+    if version == 0:
+        saved = import_legacy(db, path, current)
+    elif not has_time_column(db):
+        saved = backup(path, "pre-time")
+        db.execute("ALTER TABLE tasks ADD COLUMN time_spent INTEGER NOT NULL DEFAULT 0")
+    elif version == 1:
+        saved = backup(path, "pre-sync")
+    if version < SCHEMA_VERSION:
+        add_sync_schema(db)
+        db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
+    return saved
+
+
+def import_legacy(db, path, current):
     tables = [
         r[0]
         for r in db.execute(
@@ -196,5 +230,4 @@ def upgrade(db: sqlite3.Connection, path: Path, current: str) -> Path | None:
         import_list(db, name, rows, sequences.get(name, 0), name == current)
     if db.execute("PRAGMA foreign_key_check").fetchone():
         raise ValueError("Invalid task references. Upgrade cancelled.")
-    db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
     return saved

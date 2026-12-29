@@ -1,0 +1,262 @@
+"""Incoming operations while an interactive command is still running."""
+
+import asyncio
+from contextlib import closing
+
+import pytest
+from prompt_toolkit.application import create_app_session
+from prompt_toolkit.input import DummyInput, create_pipe_input
+from prompt_toolkit.keys import Keys
+from prompt_toolkit.output import DummyOutput
+
+from app import application, database, journal, sync
+from app.add_form import AddForm, Draft
+from app.config import data_paths
+from app.kanban import Board, Kanban
+from app.models import Status
+from app.picker import Browser, load_tasks
+from app.terminal import Picker
+
+
+@pytest.fixture
+def devices(db, tmp_path):
+    application.add_task(db, "tasks", "First")
+    application.add_task(db, "tasks", "Second")
+    application.add_task(db, "tasks", "Child", parent_id=1)
+    database.change_list(db, "add", "Lab")
+    application.add_task(db, "Lab", "Experiment")
+    peer, _ = database.connect(tmp_path / "peer.db", tmp_path / "peer.json")
+    listener, _ = database.connect(*data_paths())
+    with (
+        closing(peer),
+        closing(listener),
+        create_app_session(input=DummyInput(), output=DummyOutput()),
+    ):
+        db.backup(peer)
+        sync.enable(peer)
+        sync.enable(db)
+        yield peer, listener
+
+
+def receive(devices):
+    peer, listener = devices
+    return sync.replay(listener, sync.pending(peer))
+
+
+def editor(db):
+    return Picker(Browser(load_tasks(db, "tasks"), "tasks", db=db))
+
+
+def test_idle_board_follows_remote_card_without_a_keypress(db, devices, monkeypatch):
+    peer, _ = devices
+    ui = Kanban(Board(db, "tasks"))
+    monkeypatch.setattr("app.terminal.REFRESH_INTERVAL", 0.01)
+
+    async def incoming():
+        await asyncio.sleep(0.01)
+        application.edit_task(peer, "tasks", 1, status=Status.ACTIVE, minutes=15)
+        receive(devices)
+
+    def start():
+        ui.app.create_background_task(incoming())
+        asyncio.get_running_loop().call_later(2, lambda: ui.app.exit(result="timeout"))
+
+    def rendered(app):
+        if ui.browser.column == Status.ACTIVE and not app.is_done:
+            app.exit(result=ui.browser.current)
+
+    with create_pipe_input() as pipe:
+        ui.app.input = pipe
+        ui.app.pre_run_callables.append(start)
+        ui.app.after_render += rendered
+        task = ui.run()
+    assert task != "timeout"
+    assert task.id == 1 and task.time_spent == 15
+    assert not db.in_transaction
+    assert not sync.pending(db)
+
+
+def test_search_restores_valid_level_after_remote_deletion(db, devices):
+    peer, _ = devices
+    ui = editor(db)
+    ui.press("l")
+    ui.begin_search("se")
+    application.edit_task(peer, "tasks", 1, delete=True)
+    application.add_task(peer, "tasks", "Seven", priority=5)
+    receive(devices)
+    assert ui.check_sync()
+    assert ui.search.text == "se" and len(ui.browser.rows) == 2
+    assert ui.browser.current.title == "Second"
+    ui.cancel()
+    assert ui.browser.parent is None and ui.browser.current
+    assert not ui.check_sync()
+
+
+def test_edit_dialog_only_invalidated_by_relevant_change(db, devices):
+    peer, listener = devices
+    ui = editor(db)
+    ui.press("n")
+    ui.field.text = "Unfinished"
+    with listener:
+        journal.put(listener, "last_sync", "123")
+    application.edit_task(db, "tasks", 2, minutes=9)
+    sync.acknowledge(db, sync.pending(db))
+    assert not ui.check_sync()
+    application.add_task(peer, "Lab", "Elsewhere")
+    receive(devices)
+    assert ui.check_sync()
+    assert ui.popup == "n" and ui.field.text == "Unfinished"
+    application.edit_task(peer, "tasks", 1, title="New name")
+    receive(devices)
+    assert ui.check_sync() and ui.popup == "sync"
+    ui.press("c")
+    ui.press(Keys.Enter)
+    assert ui.popup is None
+    assert ui.browser.current.title == "New name"
+    assert not sync.pending(db)
+    ui.press(" ")
+    application.edit_task(peer, "tasks", 1, description="Updated")
+    receive(devices)
+    assert ui.check_sync() and "Updated" in ui.field.text
+
+
+def test_remote_delete_cancels_confirmation_and_clamps_board(db, devices):
+    peer, _ = devices
+    ui = Kanban(Board(db, "tasks"))
+    ui.press("s")
+    ui.press("x")
+    application.edit_task(peer, "tasks", 1, delete=True)
+    receive(devices)
+    assert ui.check_sync() and ui.popup == "sync"
+    ui.press("y")
+    assert ui.browser.parent is None
+    assert ui.browser.current.title == "Second"
+    assert not sync.pending(db)
+
+
+def test_nested_form_tracks_renames_and_removed_parent(db, devices):
+    peer, _ = devices
+    ui = Kanban(Board(db, "tasks"))
+    ui.press("A")
+    form = ui.form
+    form.title.text = "New child"
+    form.press(Keys.Tab)
+    form.press("s")
+    form.query.text = "Revised"
+    database.change_list(peer, "rename", "tasks", "Work")
+    application.edit_task(peer, "Work", 1, title="Revised")
+    receive(devices)
+    assert ui.check_sync()
+    assert form.table == ui.browser.table == "Work"
+    assert form.parent == form.choices.current.title == "Revised"
+    form.press(Keys.Enter)
+    application.edit_task(peer, "Work", 1, delete=True)
+    receive(devices)
+    assert ui.check_sync()
+    assert form.popup == "sync" and form.draft.parent_id is None
+    assert form.title.text == "New child"
+    form.press(Keys.Enter)
+    form.press("s")
+    form.press(Keys.Enter)
+    form.press(Keys.Enter)
+    assert ui.browser.current.title == "New child"
+    assert ui.browser.parent == 2
+
+
+def test_list_picker_refreshes_and_tracks_identity_on_replacement(db, devices):
+    peer, _ = devices
+    ui = AddForm(db, "Lab", Draft(parent_id=1))
+    ui.title.text = "Study"
+    ui.press(Keys.Tab)
+    ui.press("L")
+    ui.query.text = "Tests"
+    database.change_list(peer, "add", "Tests")
+    receive(devices)
+    assert ui.check_sync() and ui.choices.current.title == "Tests"
+    database.change_list(peer, "delete", "Lab")
+    database.change_list(peer, "add", "Lab")
+    receive(devices)
+    assert ui.check_sync()
+    assert ui.table == "tasks" and ui.draft.parent_id is None
+    assert ui.popup == "sync" and ui.title.text == "Study"
+    assert not sync.pending(db)
+
+
+def test_deleted_board_list_with_same_task_id_cannot_retarget_edit(db, devices):
+    peer, _ = devices
+    ui = Kanban(Board(db, "Lab"))
+    ui.press("n")
+    database.change_list(peer, "delete", "Lab")
+    receive(devices)
+    assert ui.check_sync()
+    assert ui.browser.table == "tasks" and ui.popup == "sync"
+    ui.press(Keys.Enter)
+    assert ui.browser.current.title == "First"
+    assert not sync.pending(db)
+
+
+def test_remote_commit_between_key_and_write_rejects_stale_action(db, devices):
+    peer, _ = devices
+    ui = editor(db)
+    form = AddForm(db, "tasks", Draft(parent_id=1))
+    form.title.text = "Not yet"
+    application.edit_task(peer, "tasks", 1, title="Remote")
+    receive(devices)
+    with pytest.raises(database.RemoteChange):
+        ui.save(title="Stale")
+    with pytest.raises(database.RemoteChange):
+        form.create(False)
+    assert ui.check_sync() and ui.browser.current.title == "Remote"
+    assert not sync.pending(db) and not db.in_transaction
+    assert receive(devices) == 0 and not ui.check_sync()
+
+
+def test_interrupted_typing_is_not_a_shortcut_on_the_next_task(
+    db, devices, monkeypatch
+):
+    peer, _ = devices
+    ui = editor(db)
+    monkeypatch.setattr("app.terminal.REFRESH_INTERVAL", 0.01)
+    stages = []
+
+    def rendered(app):
+        if app.is_done:
+            return
+        if not stages and ui.popup == "n":
+            stages.append("input")
+            application.edit_task(peer, "tasks", 1, delete=True)
+            receive(devices)
+        elif stages == ["input"] and ui.popup == "sync":
+            stages.append("reloaded")
+            # Remaining text includes status and delete shortcuts. Enter only
+            # dismisses the notice. Then use a real time edit to verify focus.
+            pipe.send_text("icxy\rt12\rq")
+
+    def start():
+        asyncio.get_running_loop().call_later(2, lambda: ui.app.exit(result="timeout"))
+
+    with create_pipe_input() as pipe:
+        ui.app.input = pipe
+        ui.app.pre_run_callables.append(start)
+        ui.app.after_render += rendered
+        pipe.send_text("nDraft")
+        assert ui.run() is None
+    assert stages == ["input", "reloaded"]
+    assert ui.browser.current.title == "Second"
+    assert ui.browser.current.time_spent == 12
+    assert [op["kind"] for op in sync.pending(db)] == ["task.time_adjust"]
+
+
+def test_single_action_picker_updates_before_selection(db, devices):
+    peer, _ = devices
+    ui = Picker(Browser(load_tasks(db, "tasks"), "tasks", db=db), editing=False)
+    ui.begin_search("First")
+    database.change_list(peer, "rename", "tasks", "Home")
+    application.edit_task(peer, "Home", 1, status=Status.DONE)
+    application.add_task(peer, "Home", "First aid")
+    receive(devices)
+    assert ui.check_sync() and ui.popup == "sync"
+    ui.press(Keys.Enter)
+    assert ui.browser.table == "Home"
+    assert ui.browser.current.title == "First aid"
+    assert not ui.popup and ui.searching

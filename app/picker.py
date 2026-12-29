@@ -52,7 +52,7 @@ def match(title, query):
 class ListChoice:
     """A flat row for the same searchable browser used for parent tasks."""
 
-    id: int
+    id: str
     title: str
     parent_id: None = None
 
@@ -61,6 +61,7 @@ class Browser:
     def __init__(self, tasks, table, *, db=None, task_id=None, archive=False):
         self.table = table
         self.db = db
+        self.list_uuid = database.list_uuid(db, table) if db is not None else None
         self.archive = archive
         self.parent = None
         self.index = 0
@@ -152,6 +153,26 @@ class Browser:
         if accept and task:
             self.focus(task)
 
+    def reload(self, query, *, lists=None):
+        """Rebuild the underlying level before reapplying a live search."""
+        searching = self.matches is not None
+        selected = self.current.id if self.current else None
+        if searching:
+            self.end_search(False)
+        previous = self.current.id if self.current else None
+        if lists is not None:
+            self._load(lists)
+            self.index = next(
+                (i for i, row in enumerate(self.rows) if row.id == previous), 0
+            )
+        else:
+            self.refresh(previous)
+        if searching:
+            self.search(query)
+            self.index = next(
+                (i for i, row in enumerate(self.rows) if row.id == selected), 0
+            )
+
     def descendant_count(self):
         return (
             len(application.list_tasks(self.db, self.table, root=self.current.id)) - 1
@@ -175,33 +196,44 @@ class Browser:
             self.parent, self.index = None, 0
 
 
+def list_choices(db):
+    return [
+        ListChoice(*row)
+        for row in db.execute("SELECT uuid,name FROM task_lists ORDER BY id")
+    ]
+
+
 def load_tasks(db, table):
     return application.list_tasks(db, table, subtasks=True, statuses=tuple(Status))
 
 
-def run_picker(browser):
-    if not browser.tasks:
-        raise click.ClickException(
-            "No completed tasks." if browser.archive else "No open tasks."
-        )
-    require_terminal("supply the action and task ID")
+def run_picker(db, table, *, editing, task_id=None, archive=False):
     from .terminal import Picker
 
-    return Picker(browser).run()
+    with database.read(db):
+        tasks = load_tasks(db, table)
+        if task_id is not None:
+            archive = any(t.id == task_id and t.status == Status.DONE for t in tasks)
+        browser = Browser(tasks, table, db=db, task_id=task_id, archive=archive)
+        if not browser.tasks:
+            raise click.ClickException(
+                "No completed tasks." if browser.archive else "No open tasks."
+            )
+        require_terminal("supply the action and task ID")
+        ui = Picker(browser, editing=editing)
+    selected = ui.run()
+    if not editing:
+        if selected is None:
+            raise click.exceptions.Exit()
+        return ui.browser.table, selected, ui.remote
 
 
-def choose(tasks, table):
-    selected = run_picker(Browser(tasks, table))
-    if selected is None:
-        raise click.exceptions.Exit()
-    return selected
+def choose(db, table, archive=False):
+    return run_picker(db, table, editing=False, archive=archive)
 
 
 def edit_tasks(db, table, task_id=None, archive=False):
-    tasks = load_tasks(db, table)
-    if task_id is not None:
-        archive = any(t.id == task_id and t.status == Status.DONE for t in tasks)
-    run_picker(Browser(tasks, table, db=db, task_id=task_id, archive=archive))
+    run_picker(db, table, editing=True, task_id=task_id, archive=archive)
 
 
 def require_terminal(instruction):
@@ -213,10 +245,11 @@ def require_terminal(instruction):
 
 def add_tasks(db, table, subtask, desc, **values):
     require_terminal('supply a title, e.g. devcord add "Read"')
-    target = database.list_id(db, table)
-    if values["parent_id"] is not None:
-        application.get_task(db, target, values["parent_id"])
-
     from .add_form import AddForm, Draft
 
-    AddForm(db, table, Draft(**values), subtask=subtask, desc=desc).run()
+    with database.read(db):
+        target = database.list_id(db, table)
+        if values["parent_id"] is not None:
+            application.get_task(db, target, values["parent_id"])
+        form = AddForm(db, table, Draft(**values), subtask=subtask, desc=desc)
+    form.run()

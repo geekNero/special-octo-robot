@@ -1,7 +1,23 @@
 # Devcord
 
 Devcord is an offline task manager for Python 3.10+. It stores tasks in SQLite
-under `~/.devcord/data.db`. It needs no account, network access or background service.
+under `~/.devcord/data.db`. Local use needs no account, network access or
+background service. Optional Gmail sync exchanges encrypted edits across
+devices.
+
+## Install
+
+The PyPI package is `special-octo-robot`. It installs the `devcord` command.
+Choose one installation in your Python environment.
+
+| Use | Command |
+|---|---|
+| Local tasks only | `python -m pip install --upgrade special-octo-robot` |
+| Local tasks and Gmail sync | `python -m pip install --upgrade 'special-octo-robot[sync]'` |
+
+**Upgrading from 2.x?** The first command that opens the database makes a
+verified backup and upgrades it, even if you keep sync off. Older releases
+cannot open the new database. See the [3.0.0 release notes](https://github.com/geekNero/special-octo-robot/blob/master/RELEASE_NOTES.md).
 
 ## Quick start
 
@@ -24,6 +40,35 @@ and press Enter, or press Tab to choose options before creating the task.
 Run `devcord edit` to browse open tasks. Highlight a task and press Space to
 inspect it, Enter to start it, or `?` to see the shortcuts. Use
 `devcord edit --archive` to find a completed task and press Enter to reopen it.
+
+## Optional Gmail sync
+
+Use one Gmail account for all devices. Each device can work offline.
+Changes to **all lists** travel through the Devcord label in Gmail, so the
+devices can be online at different times. Each keeps its own selected list.
+
+1. Install the sync extra above on both devices. Enable Google 2-Step
+   Verification and create an [app password](https://support.google.com/accounts/answer/185833)
+   for each device.
+2. Start on the device whose lists you want to share. Run
+   `devcord sync setup --remember`, enter your Gmail address and app password,
+   and save the generated recovery key in a password manager. Wait for setup
+   to finish.
+3. **Joining replaces the other device’s local lists after backup.** There
+   is no automatic merge. On that device, run the same setup command with
+   the same Gmail address and recovery key, using its own app password.
+4. On Linux and macOS, run `devcord sync start` on both devices, then
+   `devcord sync status`. Look for `listening`. The listener also starts
+   with the next regular task or list command when credentials are saved.
+
+Run `devcord sync` before shutting down to wait for pending uploads. Open
+Kanban, Edit, Add and task pickers refresh when new changes arrive. If
+the task being edited changes, Devcord discards the unsaved field and
+shows a notice.
+
+Already using sync? Keep your existing setup. See the
+[setup and recovery guide](https://github.com/geekNero/special-octo-robot/blob/master/docs/email-sync.md) for upgrades, manual sync,
+credential storage and troubleshooting.
 
 ## Command reference
 
@@ -242,6 +287,10 @@ Use `devcord list --json` or `devcord tasks -l -o json` for a flat array with
 parent IDs, nulls for missing values and dates in DD-MM-YYYY format. Empty lists
 return `[]`. Use `-o text` for plain text and `--path FILE` to write an export.
 Errors go to standard error with a nonzero exit code.
+
+## License
+
+Devcord is distributed under the [GNU General Public License, version 3](https://github.com/geekNero/special-octo-robot/blob/master/LICENSE).
 
 ## Development
 

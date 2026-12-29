@@ -34,6 +34,10 @@ def connection():
         db, backup = database.connect(*data_paths())
         ctx.call_on_close(db.close)
         ctx.obj = db
+        if ctx.invoked_subcommand != "sync":
+            from app import service
+
+            service.on_command(ctx, db)
         if backup:
             click.echo(f"Saved pre-upgrade database to {backup}", err=True)
     return ctx.obj
@@ -49,15 +53,6 @@ def list_name(value):
 
 def selected(db, table):
     return list_name(table) if table is not None else database.current_list(db)
-
-
-def choose(db, table, archive=False):
-    from app.picker import choose as picker
-
-    tasks = application.list_tasks(
-        db, table, subtasks=True, statuses=[Status.DONE] if archive else ()
-    )
-    return picker(tasks, table)
 
 
 def filters(today, week, when):
@@ -334,7 +329,9 @@ def tasks(
 
         return add_tasks(db, table, subtask, desc, **values)
     if subtask and parent_id is None:
-        values["parent_id"] = choose(db, table)
+        from app.picker import choose
+
+        table, values["parent_id"], values["expected"] = choose(db, table)
     application.add_task(
         db, table, add, description=click.edit() if desc else None, **values
     )
@@ -396,8 +393,11 @@ def task(
         )
     db = connection()
     table = selected(db, table)
+    expected = None
     if task_id is None:
-        task_id = choose(db, table, archive)
+        from app.picker import choose
+
+        table, task_id, expected = choose(db, table, archive)
     if subtasks:
         items = application.list_tasks(db, table, root=task_id)
         if not items:
@@ -420,6 +420,7 @@ def task(
         status=states[0] if states else None,
         minutes=minutes or 0,
         delete=delete,
+        expected=expected,
     )
 
 
@@ -559,7 +560,9 @@ def kanban(table):
     from app.kanban import Board, Kanban
 
     db = connection()
-    Kanban(Board(db, selected(db, table))).run()
+    with database.read(db):
+        board = Kanban(Board(db, selected(db, table)))
+    board.run()
 
 
 @cli.group(invoke_without_command=True)
@@ -590,3 +593,76 @@ list_command("delete", "delete", "Delete an inactive list and its tasks.")
 def rename(ctx, name, new_name):
     """Rename a list."""
     ctx.invoke(tables, name=name, new_name=new_name)
+
+
+@cli.group(name="sync", invoke_without_command=True)
+@click.pass_context
+def sync_command(ctx):
+    """Exchange encrypted changes with Gmail and manage background sync.
+
+    Run setup on each device first. With no subcommand, download remote
+    changes and upload pending operations. Requires the sync extra.
+    """
+    if ctx.invoked_subcommand is None:
+        from app import sync_cli
+
+        sync_cli.run(connection())
+
+
+@sync_command.command("setup")
+@click.option("--account", help="Gmail address to use for synchronization.")
+@click.option("--remember", is_flag=True, help="Store credentials in the OS keyring.")
+def sync_setup(account, remember):
+    """Initialize or join the encrypted workspace in Gmail's Devcord label."""
+    from app import sync_cli
+
+    sync_cli.setup(connection(), account, remember)
+
+
+@sync_command.command("status")
+@click.option("--json", "as_json", is_flag=True, help="Print machine-readable status.")
+def sync_status(as_json):
+    """Show local configuration and pending operations without contacting Gmail."""
+    from app import sync_cli
+
+    sync_cli.status(connection(), as_json)
+
+
+@sync_command.command("snapshot")
+def sync_snapshot():
+    """Sync and publish a verified snapshot, retaining a fallback."""
+    from app import sync_cli
+
+    sync_cli.run(connection(), force_snapshot=True)
+
+
+@sync_command.command("start")
+def sync_start():
+    """Start the listener and enable automatic startup on this device."""
+    from app import sync_cli
+
+    sync_cli.start(connection())
+
+
+@sync_command.command("stop")
+def sync_stop():
+    """Flush and stop until the next regular Devcord command."""
+    from app import sync_cli
+
+    sync_cli.stop(connection())
+
+
+@sync_command.command("disable")
+def sync_disable():
+    """Stop background sync and keep manual sync and queued changes."""
+    from app import sync_cli
+
+    sync_cli.stop(connection(), disable=True)
+
+
+@sync_command.command("log")
+def sync_log():
+    """Show recent background activity without task contents or credentials."""
+    from app import sync_cli
+
+    sync_cli.log(connection())

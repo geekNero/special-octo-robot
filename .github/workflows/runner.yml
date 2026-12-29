@@ -19,7 +19,7 @@ jobs:
       - name: Build and install the wheel
         run: |
           python -m pip wheel . --no-deps -w dist
-          python -m pip install dist/*.whl pytest ruff
+          python -m pip install "$(echo dist/*.whl)[sync]" pytest ruff
           python -m pip check
       - name: Smoke test outside the checkout
         run: |

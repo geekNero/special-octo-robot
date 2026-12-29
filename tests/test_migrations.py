@@ -63,7 +63,7 @@ def test_migrates_once_and_backs_up(run):
     for name in ("tasks", "task_lists"):
         assert json.loads(run("list", "--json", "-tb", name).output)[0]["title"] == name
     with closing(sqlite3.connect(path)) as db:
-        assert db.execute("PRAGMA user_version").fetchone() == (1,)
+        assert db.execute("PRAGMA user_version").fetchone() == (2,)
         assert db.execute(
             "SELECT count(*) FROM sqlite_master WHERE name IN ('sessions','session_data','jira')"
         ).fetchone() == (0,)
@@ -173,7 +173,7 @@ def test_published_1_1_0_time_spent_survives_upgrade(run):
         assert db.execute(
             "SELECT count(*) FROM tasks WHERE time_spent=600"
         ).fetchone() == (2,)
-        assert db.execute("PRAGMA user_version").fetchone() == (1,)
+        assert db.execute("PRAGMA user_version").fetchone() == (2,)
     (backup,) = path.parent.glob("*.bak")
     with closing(sqlite3.connect(backup)) as db:
         assert db.execute("SELECT time_spent FROM Devcord WHERE id=1").fetchone() == (
@@ -259,4 +259,4 @@ def test_development_build_can_log_minutes_before_recovery(run):
     assert (restored, skipped) == (2, 2)
     assert json.loads(run("list", "--json").output)[0]["time_spent"] == 7
     with closing(sqlite3.connect(path)) as db:
-        assert db.execute("PRAGMA user_version").fetchone() == (1,)
+        assert db.execute("PRAGMA user_version").fetchone() == (2,)
