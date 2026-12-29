@@ -11,38 +11,104 @@ command if credentials are available without prompting. This includes
 existing setups that used `--remember`. You can also start it immediately
 with `devcord sync start`. No shell startup script or systemd unit is needed.
 
-## Setup
+## Install or upgrade
 
-1. Install from this branch with `python -m pip install '.[sync]'`. Use a
-   Google account that allows [app passwords](https://support.google.com/accounts/answer/185833)
-   and Gmail IMAP. Enable 2-Step Verification and generate an app password.
-   Some managed accounts and Advanced Protection accounts restrict these.
-2. On the device with the data you want to share, run
-   `devcord sync setup --account you@gmail.com`. Enter the Google app password
-   at the hidden prompt. Devcord creates the **Devcord** Gmail label and
-   generates a recovery key. Store the key in a password manager before
-   confirming. Anyone with the mailbox and key can read and change your data.
-3. Wait for setup to finish. Run the same command on your other device, using
-   the same Gmail account and recovery key. Use a separate app password for
-   each device. **Joining replaces the local lists** with the shared workspace.
-   If you have local tasks or custom lists, Devcord asks for confirmation
-   before replacing them. It backs up the previous database to
-   `~/.devcord/data.db.pre-join-*.bak`. There is no automatic merge of two
-   pre-existing databases. Cancel if you need to keep them separate.
-4. Run `devcord sync start` on each device and check `devcord sync status`.
-   With prompt-only credentials, use `devcord sync` manually on each device.
+Use Python 3.10 or newer on each device. Install the sync extra in the
+environment that runs `devcord`.
 
-Add `--remember` to setup to store both secrets in the system keyring. Check
-that your OS has a secure keyring backend configured. Otherwise, Devcord
-prompts on each invocation. For automation, supply `DEVCORD_GMAIL_APP_PASSWORD`
-and `DEVCORD_SYNC_KEY` via a secret manager. The key must be a URL-safe base64
-encoding of 32 random bytes. Never use the normal Google account password.
-Do not share a recovery key in chat or commit it to a repository.
+```sh
+python -m pip install --upgrade 'special-octo-robot[sync]'
+devcord --version
+```
 
-Opening a schema 1 database creates a verified `data.db.pre-sync-*.bak`
-backup before upgrading to schema 2, even if sync is disabled. Older versions
-can't open schema 2. The local SQLite database, its change history and backups
-contain unencrypted task data. Protect the device accordingly.
+For a source checkout, use `python -m pip install --upgrade '.[sync]'`
+from the repository root instead.
+
+**Already configured on the development branch?** Close any open Devcord
+screens. Run `devcord sync` and check `devcord sync status` before upgrading.
+If the listener is running, use `devcord sync stop` before installation
+and `devcord sync start` afterward. Keep the same OS user, home directory
+and keyring. No new setup, app password or recovery key is needed.
+
+Opening a schema 1 database from 2.x creates a verified
+`~/.devcord/data.db.pre-sync-*.bak` backup before upgrading to schema 2,
+even if sync is disabled. Older versions can't open schema 2. The local
+database, operation history and backups contain unencrypted task data.
+Protect them and keep your backups.
+
+## Connect two devices
+
+Use a single Gmail account with IMAP and Google 2-Step Verification.
+Create a separate [Google app password](https://support.google.com/accounts/answer/185833)
+for each device so you can revoke one independently. Some managed accounts
+and Advanced Protection accounts restrict app passwords.
+
+### 1. Start with the device that has your tasks
+
+Replace the example address with your Gmail address.
+
+```sh
+devcord sync setup --account you@gmail.com --remember
+```
+
+Enter that device's **Google app password** at the hidden prompt. Devcord
+creates the **Devcord** label in Gmail. Save the generated **Devcord
+recovery key** in a password manager before confirming. This key decrypts
+the shared workspace. Keep it separate from your mailbox. Never use your
+normal Google password or paste secrets into command arguments.
+
+Wait for the first upload to finish. A report of `Applied 0 operations.
+Uploaded 0.` is normal when the first snapshot already contains all of your
+tasks. The counters measure changes, excluding snapshots. You do not need
+to run `devcord sync snapshot` to connect the second device.
+
+### 2. Join on the other device
+
+**Joining replaces all local lists on this device.** Devcord saves a
+verified `~/.devcord/data.db.pre-join-*.bak` first. If the device has tasks
+or custom lists, you must confirm replacement. Cancel if you need to keep
+both workspaces separate. Devcord cannot merge two existing databases.
+
+```sh
+devcord sync setup --account you@gmail.com --remember
+```
+
+Use the **same Gmail address**, the second device's **own app password**
+and the **same recovery key** you saved on the first device. Hidden prompts
+display no characters as you type. If you are offered a newly generated
+key, cancel and check the account and first upload. After joining,
+`devcord lists` should show the shared lists.
+
+### 3. Check the connection
+
+On Linux and macOS, run these commands on each device.
+
+```sh
+devcord sync start
+devcord sync status
+```
+
+Look for `Service   listening`, zero pending operations and a recent last
+sync. If the service is still starting, check again in a few seconds.
+For a quick test, open `devcord kanban` on one device, then add a task
+to the same list on the other and run `devcord sync`. The board should
+refresh without being reopened. If the devices are online at different
+times, the change arrives when the receiving device next syncs.
+
+### Manual sync and credentials
+
+`--remember` saves both secrets in the OS keyring. If you prefer to
+enter them at each sync, omit `--remember` during setup. Run `devcord sync`
+on the sending device before shutting it down and on the receiving device
+before you start working. This also works on platforms without a listener.
+
+For automation, supply `DEVCORD_GMAIL_APP_PASSWORD` and `DEVCORD_SYNC_KEY`
+through a secret manager. The recovery key is a URL-safe base64 encoding
+of 32 random bytes. Both variables must be available to the process that
+starts the listener if you are using them in place of the keyring.
+If setup reports a keyring error, check `devcord sync status` first.
+Registration can finish before credential storage fails. If the account
+is already configured, use manual sync or the environment variables.
 
 ## Background service
 
@@ -60,8 +126,7 @@ contain unencrypted task data. Protect the device accordingly.
 Disabling the listener preserves credentials, manual sync and the outgoing
 queue. To stay manual after upgrading an existing setup, run
 `devcord sync disable` before your first regular task command. Status and
-log commands never launch the service. After updating an installed version,
-stop the old listener and start the new one.
+log commands never launch the service.
 
 The service exchanges changes on startup, listens for Gmail IMAP IDLE
 notifications and renews IDLE every 25 minutes. It checks SQLite every five
@@ -69,6 +134,7 @@ minutes for unsent work, including edits in long-running Kanban, Add and Edit
 sessions. Direct edits and exiting a changed interactive session request
 an immediate upload. **Only saved edits sync.** A manual sync or incoming
 change can also flush the queue early.
+
 If you need to know an upload has finished before switching devices, run
 `devcord sync` and confirm the pending count is zero.
 
@@ -124,8 +190,9 @@ If initial upload failed after local registration, retry with the original key.
 Devcord compresses JSON and encrypts it with AES-256-GCM using a fresh nonce.
 IMAP over TLS appends the encrypted message directly to the label. No SMTP
 or recipient is involved. Gmail can still see message timestamps, sizes and
-generic headers. The listener caches authenticated messages only for the current IMAP connection. An
-individual message is limited to 20 MiB on the wire and 64 MiB before compression.
+generic headers. The listener caches authenticated messages only for the
+current IMAP connection. An individual message is limited to 20 MiB on
+the wire and 64 MiB before compression.
 
 The first setup creates a snapshot. Devcord creates another after 50 change
 batches, or on `devcord sync snapshot`. Each includes all lists, task data,

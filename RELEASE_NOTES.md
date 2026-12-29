@@ -1,20 +1,44 @@
-# Unreleased
+# Devcord 3.0.0
 
-- On Linux and macOS, configured devices with saved or environment credentials
-  now start a Gmail listener on the next regular command. It receives changes
-  through IMAP IDLE, uploads saved edits every five minutes while working,
-  and flushes on exit. Use `devcord sync disable` for manual-only sync.
-- Added `sync start`, `sync stop`, `sync log` and `sync status --json`.
-- Kanban, Edit, Add and task pickers now refresh as remote changes arrive.
-  Searches and Add drafts stay open. Devcord cancels stale edits and
-  pending delete confirmations before they can affect another task.
-- Optional Gmail sync shares all lists using encrypted messages.
-  Run `devcord sync setup` to begin. See [the setup guide](docs/email-sync.md)
-  for backup, recovery key and device enrollment instructions.
-- Offline edits to the same field use the latest timestamp. Time adjustments
-  accumulate. Conflicting deletions stop replay to protect local edits.
-- The database upgrades to schema 2 with a verified backup. Earlier releases
-  cannot open the upgraded database.
+Devcord can now sync all your task lists through Gmail. You can finish
+work on one computer, shut it down after uploading, and pick up on another.
+Sync is optional. Local use still works offline without an account.
+
+## What's new
+
+- **Encrypted sync.** Devcord sends changes through a dedicated Gmail
+  label using IMAP. It keeps verified snapshots for new devices and moves
+  obsolete messages to Trash when safe. No separate server is required.
+- **Offline editing.** Saved changes queue locally and retry on reconnect.
+  The latest edit wins per field. Time adjustments accumulate. A conflicting
+  deletion stops the sync to protect independent edits.
+- **Background sync on Linux and macOS.** The listener receives changes
+  through IMAP IDLE. Direct edits and closing a changed session request
+  an upload. Long sessions check for unsent edits every five minutes.
+- **Live refresh.** Kanban, Edit, Add and task pickers update in place.
+  Devcord keeps searches and Add drafts where possible. It cancels open
+  delete confirmations and discards unsaved edits to tasks that changed.
+- **Service controls.** Use `devcord sync status`, `devcord sync log` and
+  `devcord sync status --json` to monitor sync. Use `devcord sync disable`
+  for manual sync and `devcord sync start` to turn the listener back on.
+
+## Upgrade notes
+
+- **Database upgrade.** Opening a 2.x database upgrades it to schema 2
+  even with sync off. Keep the verified `~/.devcord/data.db.pre-sync-*.bak`
+  backup. Older releases cannot open schema 2. A backup only contains
+  changes saved before the upgrade.
+- For local use, run `python -m pip install --upgrade special-octo-robot`.
+  For sync, run `python -m pip install --upgrade 'special-octo-robot[sync]'`.
+  If you already set up sync on the development branch, stop the listener
+  before upgrading and restart it afterward. Your existing setup carries over.
+- **First setup.** Run `devcord sync setup --remember` on the device with
+  the lists you want to share. Save its recovery key. Joining on another
+  device backs up and replaces that device’s lists. Read the
+  [Gmail sync guide](docs/email-sync.md) before joining.
+- Direct task-ID commands and JSON fields, including `time_spent` in minutes,
+  remain compatible. Use the ID returned on each device because local IDs
+  can differ.
 
 # Devcord 2.2.1
 
