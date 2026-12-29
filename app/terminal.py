@@ -170,6 +170,11 @@ class TaskScreen:
         self.app.ttimeoutlen = 0.05
 
     def run(self):
+        if self.db is not None:
+            from . import service
+
+            if service.automatic(self.db):
+                service.notify("window")
         try:
             return self.app.run(set_exception_handler=False)
         except (EOFError, KeyboardInterrupt):
@@ -394,6 +399,7 @@ class Picker(TaskScreen):
 
     def __init__(self, browser: Browser):
         self.browser = browser
+        self.db = browser.db
         self.editing = browser.db is not None
         self.search = TextArea(multiline=False, prompt=" / ", style="class:field")
         self.search.buffer.on_text_changed += self.filter

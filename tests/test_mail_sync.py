@@ -80,6 +80,8 @@ class Gmail:
 def provider(monkeypatch, tmp_path):
     (tmp_path / "laptop").mkdir()
     (tmp_path / "second").mkdir()
+    # Manual transport tests must not spawn a real Gmail client.
+    monkeypatch.setattr("app.service.on_command", lambda ctx, db: None)
     server = Gmail()
 
     def connect(host, **options):

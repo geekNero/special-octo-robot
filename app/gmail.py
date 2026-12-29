@@ -84,12 +84,25 @@ class Mailbox:
 
     def __init__(self, client):
         self.client = client
-        self.trashable = set()
+        # IMAP bodies are immutable for the lifetime of a selected session.
+        # Never reuse the cache across reconnects (UIDVALIDITY can change).
+        self.messages = {}
 
     def ids(self):
-        return sorted(self.client.search(["HEADER", "X-Devcord-Sync", VERSION]))
+        ids = sorted(self.client.search(["HEADER", "X-Devcord-Sync", VERSION]))
+        for uid in self.messages.keys() - set(ids):
+            del self.messages[uid]
+        return ids
+
+    def changed(self):
+        return set(self.ids()) != self.messages.keys()
 
     def read(self, uids, key):
+        missing = [uid for uid in uids if uid not in self.messages]
+        self.messages.update(self._download(missing, key))
+        return {uid: self.messages[uid] for uid in uids}
+
+    def _download(self, uids, key):
         result = {}
         for i in range(0, len(uids), 25):
             group = uids[i : i + 25]
@@ -113,15 +126,13 @@ class Mailbox:
         return result
 
     def _fetch(self, group, key):
-        rows = self.client.fetch(group, ["BODY.PEEK[]", "X-GM-LABELS"])
+        rows = self.client.fetch(group, ["BODY.PEEK[]"])
         result = {}
         for uid in group:
             if uid not in rows or b"BODY[]" not in rows[uid]:
                 raise ValueError("Gmail history changed during sync. Retry.")
             row = rows[uid]
             result[uid] = decode(row[b"BODY[]"], key)
-            if set(row.get(b"X-GM-LABELS", ())) in ({FOLDER}, {FOLDER.encode()}):
-                self.trashable.add(uid)
         return result
 
     def append(self, data, key):
@@ -134,12 +145,24 @@ class Mailbox:
 
     def prune(self, uids):
         # Never expunge a mailbox or touch messages with other Gmail labels.
-        targets = sorted(self.trashable.intersection(uids))
+        targets = sorted(self.messages.keys() & set(uids))
         if not targets or not self.client.has_capability("MOVE"):
+            return 0
+        # Labels can change while IDLE, even on a previously verified body.
+        rows = self.client.fetch(targets, ["X-GM-LABELS"])
+        targets = [
+            uid
+            for uid in targets
+            if set(rows.get(uid, {}).get(b"X-GM-LABELS", ()))
+            in ({FOLDER}, {FOLDER.encode()})
+        ]
+        if not targets:
             return 0
         for flags, _, name in self.client.list_folders():
             if b"\\Trash" in flags:
                 self.client.move(targets, name)
+                for uid in targets:
+                    self.messages.pop(uid)
                 return len(targets)
         return 0
 

@@ -34,6 +34,10 @@ def connection():
         db, backup = database.connect(*data_paths())
         ctx.call_on_close(db.close)
         ctx.obj = db
+        if ctx.invoked_subcommand != "sync":
+            from app import service
+
+            service.on_command(ctx, db)
         if backup:
             click.echo(f"Saved pre-upgrade database to {backup}", err=True)
     return ctx.obj
@@ -595,7 +599,7 @@ def rename(ctx, name, new_name):
 @cli.group(name="sync", invoke_without_command=True)
 @click.pass_context
 def sync_command(ctx):
-    """Exchange encrypted changes with Gmail for all lists.
+    """Exchange encrypted changes with Gmail and manage background sync.
 
     Run setup on each device first. With no subcommand, download remote
     changes and upload pending operations. Requires the sync extra.
@@ -617,11 +621,12 @@ def sync_setup(account, remember):
 
 
 @sync_command.command("status")
-def sync_status():
+@click.option("--json", "as_json", is_flag=True, help="Print machine-readable status.")
+def sync_status(as_json):
     """Show local configuration and pending operations without contacting Gmail."""
     from app import sync_cli
 
-    sync_cli.status(connection())
+    sync_cli.status(connection(), as_json)
 
 
 @sync_command.command("snapshot")
@@ -630,3 +635,35 @@ def sync_snapshot():
     from app import sync_cli
 
     sync_cli.run(connection(), force_snapshot=True)
+
+
+@sync_command.command("start")
+def sync_start():
+    """Start the listener and enable automatic startup on this device."""
+    from app import sync_cli
+
+    sync_cli.start(connection())
+
+
+@sync_command.command("stop")
+def sync_stop():
+    """Flush and stop until the next regular Devcord command."""
+    from app import sync_cli
+
+    sync_cli.stop(connection())
+
+
+@sync_command.command("disable")
+def sync_disable():
+    """Stop background sync and keep manual sync and queued changes."""
+    from app import sync_cli
+
+    sync_cli.stop(connection(), disable=True)
+
+
+@sync_command.command("log")
+def sync_log():
+    """Show recent background activity without task contents or credentials."""
+    from app import sync_cli
+
+    sync_cli.log(connection())

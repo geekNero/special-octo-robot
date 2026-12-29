@@ -1,6 +1,12 @@
 # Unreleased
 
-- Optional manual Gmail sync shares all lists using encrypted messages.
+- On Linux and macOS, configured devices with saved or environment credentials
+  now start a Gmail listener on the next regular command. It receives changes
+  through IMAP IDLE, uploads saved edits every five minutes while working,
+  and flushes on exit. Use `devcord sync disable` for manual-only sync.
+- Added `sync start`, `sync stop`, `sync log` and `sync status --json`.
+  Reopen interactive screens to see remote changes.
+- Optional Gmail sync shares all lists using encrypted messages.
   Run `devcord sync setup` to begin. See [the setup guide](docs/email-sync.md)
   for backup, recovery key and device enrollment instructions.
 - Offline edits to the same field use the latest timestamp. Time adjustments

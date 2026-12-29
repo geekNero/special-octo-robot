@@ -1,4 +1,4 @@
-"""Manual sync commands. Credentials never go into SQLite or command arguments."""
+"""Sync commands. Credentials never go into SQLite or command arguments."""
 
 import json
 import os
@@ -7,7 +7,7 @@ from datetime import datetime
 
 import click
 
-from . import database, journal, mail_sync
+from . import database, journal, mail_sync, service
 from .config import data_paths
 
 
@@ -31,8 +31,13 @@ def secret(prompt):
 
 
 def credentials(account, save=None):
-    import keyring
-    from keyring.errors import KeyringError
+    try:
+        import keyring
+        from keyring.errors import KeyringError
+    except ImportError:
+        raise click.ClickException(
+            "Install the sync extra to use the OS keyring."
+        ) from None
 
     try:
         if save:
@@ -46,6 +51,16 @@ def credentials(account, save=None):
 
 
 def setup(db, account, remember):
+    # An ordinary command in another shell can arrive during the first upload.
+    with service.ownership() as owner:
+        if os.name == "posix" and owner is None:
+            raise click.ClickException(
+                "Sync is already active. Check devcord sync status."
+            )
+        configure(db, account, remember)
+
+
+def configure(db, account, remember):
     if journal.device_id(db):
         raise click.ClickException("Already configured. Run devcord sync.")
     gmail = transport()
@@ -97,25 +112,81 @@ def setup(db, account, remember):
                 journal.put(db, "keyring", "1")
 
 
-def run(db, force_snapshot=False):
+def access(db, *, interactive):
     account = journal.metadata(db, "gmail")
     if not account:
         raise click.ClickException("Run devcord sync setup first.")
-    gmail = transport()
-    saved = credentials(account) if journal.metadata(db, "keyring") else {}
-    password = (
-        os.getenv("DEVCORD_GMAIL_APP_PASSWORD")
-        or saved.get("password")
-        or secret("Google app password")
-    )
-    key = (
-        os.getenv("DEVCORD_SYNC_KEY")
-        or saved.get("key")
-        or secret("Devcord recovery key")
-    )
-    gmail.cipher(key)
-    with gmail.connect(account, password) as box:
-        report(mail_sync.exchange(db, box, key, force_snapshot=force_snapshot))
+    password = os.getenv("DEVCORD_GMAIL_APP_PASSWORD")
+    key = os.getenv("DEVCORD_SYNC_KEY")
+    if journal.metadata(db, "keyring") and not (password and key):
+        saved = credentials(account)
+        password = password or saved.get("password")
+        key = key or saved.get("key")
+    if interactive:
+        password = password or secret("Google app password")
+        key = key or secret("Devcord recovery key")
+    if not password or not key:
+        raise click.ClickException("Background credentials unavailable.")
+    return account, password, key
+
+
+def run(db, force_snapshot=False):
+    # A manual request uses the listener's session if it already owns sync.
+    with service.ownership() as owner:
+        if os.name == "posix" and owner is None:
+            if not service.running():
+                raise click.ClickException(
+                    "Another sync is in progress. Retry shortly."
+                )
+            return report(service.request("snapshot" if force_snapshot else "sync"))
+        account, password, key = access(db, interactive=True)
+        gmail = transport()
+        gmail.cipher(key)
+        with gmail.connect(account, password) as box:
+            report(mail_sync.exchange(db, box, key, force_snapshot=force_snapshot))
+
+
+def start(db):
+    if os.name != "posix":
+        raise click.ClickException("Background sync requires Linux or macOS.")
+    if not journal.metadata(db, "gmail"):
+        raise click.ClickException("Run devcord sync setup first.")
+    transport()
+    if not service.available(db):
+        raise click.ClickException(
+            "Background sync needs saved credentials or both DEVCORD_GMAIL_APP_PASSWORD and DEVCORD_SYNC_KEY."
+        )
+    with database.write(db):
+        journal.put(db, "auto_sync", "1")
+    if service.launch():
+        click.echo(
+            "Starting background sync. Check devcord sync status for connection details."
+        )
+    elif service.running():
+        click.echo("Background sync is already running.")
+    else:
+        raise click.ClickException("Another sync is in progress. Retry shortly.")
+
+
+def stop(db, disable=False):
+    if disable:
+        with database.write(db):
+            journal.put(db, "auto_sync", "0")
+    if service.running():
+        message = service.request("stop")
+        click.echo(message)
+    else:
+        click.echo("Background sync is stopped.")
+    if disable:
+        click.echo("Automatic startup disabled. Manual sync remains available.")
+
+
+def log(db):
+    events = json.loads(journal.metadata(db, "service_log", "[]"))
+    if not events:
+        click.echo("No background activity yet.")
+    for when, message in events:
+        click.echo(f"{datetime.fromtimestamp(when).isoformat(sep=' ')}  {message}")
 
 
 def report(result):
@@ -125,18 +196,40 @@ def report(result):
     )
 
 
-def status(db):
+def status(db, as_json=False):
     account = journal.metadata(db, "gmail")
+    active = bool(account and service.running())
+    state = journal.metadata(db, "service_state", "starting") if active else "stopped"
+    if active and state == "stopped":
+        state = "starting"
+    timestamp = journal.metadata(db, "last_sync")
+    pending = db.execute(
+        "SELECT count(*) FROM sync_operations WHERE state='pending'"
+    ).fetchone()[0]
+    auto = service.automatic(db)
+    if as_json:
+        click.echo(
+            json.dumps(
+                dict(
+                    account=account,
+                    service=state,
+                    running=active,
+                    automatic=auto,
+                    pending=pending,
+                    last_sync=int(timestamp) if timestamp else None,
+                )
+            )
+        )
+        return
     if not account:
         click.echo("Sync is not configured.")
         return
-    timestamp = journal.metadata(db, "last_sync")
     last = (
         datetime.fromtimestamp(int(timestamp)).isoformat(sep=" ")
         if timestamp
         else "Never"
     )
-    pending = db.execute(
-        "SELECT count(*) FROM sync_operations WHERE state='pending'"
-    ).fetchone()[0]
-    click.echo(f"Gmail   {account}\nPending operations   {pending}\nLast sync   {last}")
+    click.echo(
+        f"Gmail   {account}\nService   {state}\nAutomatic startup   {'on' if auto else 'off'}"
+        f"\nPending operations   {pending}\nLast sync   {last}"
+    )

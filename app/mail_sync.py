@@ -1,4 +1,4 @@
-"""Manual synchronization. Never hold a database lock during network I/O."""
+"""Manual and background synchronization. Never hold a database lock during network I/O."""
 
 import time
 from uuid import uuid4

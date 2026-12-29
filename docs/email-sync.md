@@ -1,14 +1,15 @@
-# Manual Gmail sync
+# Gmail sync
 
 Devcord can exchange encrypted changes across devices using the same Gmail
 account. It syncs **every task list**. Each device keeps its own active list.
 Tasks and lists have internal UUIDs, so a task can have a different local
 integer ID on another device. Existing JSON and direct-ID commands are unchanged.
 
-Sync is opt-in. Normal commands only touch the local database. Run
-`devcord sync` before leaving a device and again when you start using the next
-one. The sending device can be offline after its upload completes. This version
-has no automatic listener, five-minute timer or live UI refresh.
+Sync is opt-in. Local task commands do not wait for Gmail. On Linux and macOS,
+the listener starts automatically on the next database-using task or list
+command if credentials are available without prompting. This includes
+existing setups that used `--remember`. You can also start it immediately
+with `devcord sync start`. No shell startup script or systemd unit is needed.
 
 ## Setup
 
@@ -28,9 +29,8 @@ has no automatic listener, five-minute timer or live UI refresh.
    before replacing them. It backs up the previous database to
    `~/.devcord/data.db.pre-join-*.bak`. There is no automatic merge of two
    pre-existing databases. Cancel if you need to keep them separate.
-4. Run `devcord sync status` to see pending operations and the last successful
-   sync without opening a connection. Close any open interactive editor
-   before syncing, so it won't keep displaying stale task data.
+4. Run `devcord sync start` on each device and check `devcord sync status`.
+   With prompt-only credentials, use `devcord sync` manually on each device.
 
 Add `--remember` to setup to store both secrets in the system keyring. Check
 that your OS has a secure keyring backend configured. Otherwise, Devcord
@@ -43,6 +43,45 @@ Opening a schema 1 database creates a verified `data.db.pre-sync-*.bak`
 backup before upgrading to schema 2, even if sync is disabled. Older versions
 can't open schema 2. The local SQLite database, its change history and backups
 contain unencrypted task data. Protect the device accordingly.
+
+## Background service
+
+| Command | Behavior |
+|---|---|
+| `devcord sync start` | Start one listener for this database and enable automatic startup |
+| `devcord sync status` | Show the service state, queue length and last successful exchange locally |
+| `devcord sync status --json` | Print status for scripts and Polybar, with the last sync in Unix seconds |
+| `devcord sync log` | Show the last 30 activity and retry messages without task text or secrets |
+| `devcord sync` | Wait for an immediate exchange, using the listener when running |
+| `devcord sync snapshot` | Sync and publish a verified snapshot |
+| `devcord sync stop` | Try to flush pending changes and stop until the next regular command |
+| `devcord sync disable` | Stop the listener and keep startup disabled until `sync start` |
+
+Disabling the listener preserves credentials, manual sync and the outgoing
+queue. To stay manual after upgrading an existing setup, run
+`devcord sync disable` before your first regular task command. Status and
+log commands never launch the service. After updating an installed version,
+stop the old listener and start the new one.
+
+The service exchanges changes on startup, listens for Gmail IMAP IDLE
+notifications and renews IDLE every 25 minutes. It checks SQLite every five
+minutes for unsent work, including edits in long-running Kanban, Add and Edit
+sessions. Direct edits and exiting a changed interactive session request
+an immediate upload. **Only saved edits sync.** Unsaved drafts stay in the
+current screen. A manual sync or incoming change can also flush the queue early.
+
+The listener writes incoming changes to SQLite. Open views do not yet refresh
+automatically. Reopen a view before editing tasks changed on another device.
+If you need to know an upload has finished before switching devices, run
+`devcord sync` and confirm the pending count is zero.
+
+The service retries failures with exponential backoff from two seconds to five
+minutes. Check `devcord sync log` if status stays at `retrying`. Work saved
+offline or during an interrupted shutdown stays queued. A private Unix socket
+carries local requests, and a file lock prevents duplicate workers. Both live
+under `~/.devcord/run` or a private per-user directory in `/tmp` for long paths.
+The process exits on shutdown and can restart on the next regular command.
+Other platforms can continue to use manual sync.
 
 ## Conflicts and retries
 
@@ -68,7 +107,7 @@ If initial upload failed after local registration, retry with the original key.
 Devcord compresses JSON and encrypts it with AES-256-GCM using a fresh nonce.
 IMAP over TLS appends the encrypted message directly to the label. No SMTP
 or recipient is involved. Gmail can still see message timestamps, sizes and
-generic headers. Each manual sync reads the retained Devcord messages. An
+generic headers. The listener caches authenticated messages only for the current IMAP connection. An
 individual message is limited to 20 MiB on the wire and 64 MiB before compression.
 
 The first setup creates a snapshot. Devcord creates another after 50 change
@@ -84,5 +123,5 @@ they carry just the Devcord label and the server supports IMAP MOVE.
 Devcord never empties Trash. Offline devices, extra labels and Gmail's Trash
 retention can increase storage. Local operation history is retained.
 
-Run `python -m pytest -q tests/test_sync.py tests/test_mail_sync.py` to exercise
+Run `python -m pytest -q tests/test_sync.py tests/test_mail_sync.py tests/test_listener.py` to exercise
 the offline and simulated Gmail workflows without a real mailbox.
