@@ -2,7 +2,9 @@ import sqlite3
 import time
 from collections import Counter
 from datetime import date
+from uuid import uuid4
 
+from . import journal
 from .database import list_id, write
 from .models import Status, Task
 
@@ -143,7 +145,7 @@ def add_task(
         db.execute("UPDATE task_lists SET next_id=next_id+1 WHERE id=?", (target,))
         db.execute(
             """INSERT INTO tasks(list_id,id,title,parent_id,description,status,
-            deadline,priority,label,completed_at) VALUES(?,?,?,?,?,?,?,?,?,?)""",
+            deadline,priority,label,completed_at,uuid) VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
             (
                 target,
                 task_id,
@@ -155,8 +157,10 @@ def add_task(
                 priority,
                 label,
                 int(time.time()) if status == Status.DONE else None,
+                str(uuid4()),
             ),
         )
+        journal.created_task(db, target, task_id)
         return task_id
 
 
@@ -178,7 +182,16 @@ def edit_task(
     with write(db):
         target = list_id(db, table)
         task = get_task(db, target, task_id)
+        subtree = delete or status == Status.DONE
+        before = journal.task_rows(db, target, task_id, subtree)
         if delete:
+            if before:
+                entity = next(
+                    key for key, row in before.items() if row["id"] == task_id
+                )
+                journal.record(
+                    db, "task.delete", entity, guard=journal.deletion_guard(before)
+                )
             db.execute("DELETE FROM tasks WHERE list_id=? AND id=?", (target, task_id))
             return
         if title is not None or (
@@ -224,3 +237,4 @@ def edit_task(
                 "UPDATE tasks SET status=?,completed_at=NULL WHERE list_id=? AND id=?",
                 (status.value, target, task_id),
             )
+        journal.edited_tasks(db, target, task_id, before, subtree)

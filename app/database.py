@@ -1,7 +1,9 @@
 import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
+from uuid import uuid4
 
+from . import journal
 from .config import read_legacy, retire_legacy
 from .migrations import SCHEMA_VERSION, has_time_column, upgrade
 
@@ -50,15 +52,32 @@ def list_id(db, name: str) -> int:
 def change_list(db, action: str, name: str, new_name: str | None = None):
     with write(db):
         if action == "add":
-            db.execute("INSERT INTO task_lists(name) VALUES(?)", (name,))
+            entity = str(uuid4())
+            db.execute("INSERT INTO task_lists(name,uuid) VALUES(?,?)", (name, entity))
+            journal.record(db, "list.create", entity, name=name)
             return
         target = list_id(db, name)
+        entity, old_name = db.execute(
+            "SELECT uuid,name FROM task_lists WHERE id=?", (target,)
+        ).fetchone()
         if action == "select":
             db.execute("UPDATE task_lists SET selected=0 WHERE selected=1")
             db.execute("UPDATE task_lists SET selected=1 WHERE id=?", (target,))
         elif action == "rename":
             db.execute("UPDATE task_lists SET name=? WHERE id=?", (new_name, target))
+            if new_name != old_name:
+                journal.record(
+                    db, "list.rename", entity, before=old_name, after=new_name
+                )
         elif action == "delete":
+            if journal.device_id(db):
+                journal.record(
+                    db,
+                    "list.delete",
+                    entity,
+                    name=old_name,
+                    guard=journal.deletion_guard(journal.task_rows(db, target)),
+                )
             if not db.execute(
                 "DELETE FROM task_lists WHERE id=? AND selected=0", (target,)
             ).rowcount:

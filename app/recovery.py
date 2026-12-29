@@ -4,6 +4,7 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 
+from . import journal
 from .database import write
 from .migrations import SCHEMA_VERSION, backup, upgrade
 
@@ -44,18 +45,29 @@ def restore_time(path: Path, source: Path) -> tuple[Path, int, int]:
         closing(sqlite3.connect(path.resolve().as_uri() + "?mode=rw", uri=True)) as db,
         write(db),
     ):
-        if db.execute("PRAGMA user_version").fetchone()[0] != SCHEMA_VERSION:
+        if db.execute("PRAGMA user_version").fetchone()[0] not in (1, SCHEMA_VERSION):
             raise ValueError("Recovery requires an already upgraded Devcord database.")
         saved = upgrade(db, path, "tasks") or backup(path, "pre-time-restore")
         # Imported tasks have no creation timestamp. A new task in a recreated
         # list can share a legacy ID but must never inherit the old minutes.
-        result = db.executemany(
-            """UPDATE tasks SET time_spent=?
-               WHERE list_id=(SELECT id FROM task_lists WHERE name=?) AND id=?
-                 AND created_at IS NULL AND time_spent=0""",
-            [(minutes, name, task_id) for name, task_id, minutes in rows],
-        )
-        return saved, result.rowcount, len(rows) - result.rowcount
+        restored = 0
+        for name, task_id, minutes in rows:
+            result = db.execute(
+                """UPDATE tasks SET time_spent=?
+                   WHERE list_id=(SELECT id FROM task_lists WHERE name=?) AND id=?
+                     AND created_at IS NULL AND time_spent=0""",
+                (minutes, name, task_id),
+            )
+            if result.rowcount:
+                restored += 1
+                if journal.device_id(db):
+                    entity = db.execute(
+                        """SELECT t.uuid FROM tasks t JOIN task_lists l ON l.id=t.list_id
+                           WHERE l.name=? AND t.id=?""",
+                        (name, task_id),
+                    ).fetchone()[0]
+                    journal.record(db, "task.time_adjust", entity, minutes=minutes)
+        return saved, restored, len(rows) - restored
 
 
 if __name__ == "__main__":

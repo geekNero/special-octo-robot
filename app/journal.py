@@ -1,0 +1,115 @@
+"""Record local changes inside the caller's SQLite write transaction."""
+
+import hashlib
+import json
+import time
+
+FIELDS = ("title", "description", "deadline", "priority", "label")
+STATUS_FIELDS = ("status", "completed_at")
+
+
+def device_id(db):
+    row = db.execute("SELECT value FROM sync_metadata WHERE key='device_id'").fetchone()
+    return row[0] if row else None
+
+
+def store(db, operation, state):
+    db.execute(
+        """INSERT INTO sync_operations
+        (device_id,sequence,kind,entity_uuid,payload,created_at,state)
+        VALUES (:device_id,:sequence,:kind,:entity_uuid,:payload,:created_at,:state)""",
+        {
+            **operation,
+            "state": state,
+            "payload": json.dumps(operation["payload"], sort_keys=True),
+        },
+    )
+
+
+def record(db, kind, entity_uuid, **payload):
+    device = device_id(db)
+    if not device:
+        return
+    key = f"through:{device}"
+    db.execute("UPDATE sync_metadata SET value=value+1 WHERE key=?", (key,))
+    sequence = db.execute(
+        "SELECT value FROM sync_metadata WHERE key=?", (key,)
+    ).fetchone()[0]
+    store(
+        db,
+        dict(
+            device_id=device,
+            sequence=int(sequence),
+            kind=kind,
+            entity_uuid=entity_uuid,
+            payload=payload,
+            created_at=int(time.time()),
+        ),
+        "pending",
+    )
+
+
+def created_task(db, target, task_id):
+    if not device_id(db):
+        return
+    row = db.execute(
+        """SELECT t.uuid, l.uuid AS list_uuid, p.uuid AS parent_uuid,
+                  t.id, t.title, t.description, t.deadline, t.priority, t.label,
+                  t.status, t.completed_at, t.created_at
+           FROM tasks t JOIN task_lists l ON l.id=t.list_id
+           LEFT JOIN tasks p ON p.list_id=t.list_id AND p.id=t.parent_id
+           WHERE t.list_id=? AND t.id=?""",
+        (target, task_id),
+    ).fetchone()
+    data = dict(row)
+    entity = data.pop("uuid")
+    record(db, "task.create", entity, **data)
+
+
+def task_rows(db, target, task_id=None, subtree=False):
+    if not device_id(db):
+        return {}
+    clause = "id=?"
+    params = [target, task_id]
+    if task_id is None:
+        clause, params = "1", [target]
+    elif subtree:
+        clause = """id IN (WITH RECURSIVE tree(id) AS (
+            SELECT ? UNION ALL SELECT t.id FROM tasks t JOIN tree ON t.parent_id=tree.id
+            WHERE t.list_id=?
+        ) SELECT id FROM tree)"""
+        params.append(target)
+    rows = db.execute(f"SELECT * FROM tasks WHERE list_id=? AND {clause}", params)
+    return {r["uuid"]: r for r in rows}
+
+
+def deletion_guard(rows):
+    """Compare shared content without sending deleted tasks or local integer IDs."""
+    fields = (*FIELDS, *STATUS_FIELDS, "time_spent")
+    parents = {row["id"]: entity for entity, row in rows.items()}
+    content = [
+        [entity, parents.get(row["parent_id"]), *(row[k] for k in fields)]
+        for entity, row in sorted(rows.items())
+    ]
+    return hashlib.sha256(json.dumps(content).encode()).hexdigest()
+
+
+def edited_tasks(db, target, task_id, before, subtree):
+    if not before:
+        return
+    after = task_rows(db, target, task_id, subtree)
+    for entity, old in before.items():
+        new = after[entity]
+        for kind, fields in (("task.update", FIELDS), ("task.status", STATUS_FIELDS)):
+            changed = [k for k in fields if old[k] != new[k]]
+            if changed:
+                record(
+                    db,
+                    kind,
+                    entity,
+                    before={k: old[k] for k in changed},
+                    after={k: new[k] for k in changed},
+                )
+        minutes = new["time_spent"] - old["time_spent"]
+        if minutes:
+            record(db, "task.time_adjust", entity, minutes=minutes)

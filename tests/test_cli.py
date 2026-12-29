@@ -28,7 +28,7 @@ def test_fresh_install(run):
         assert {
             r[0]
             for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
-        } == {"tasks", "task_lists"}
+        } == {"tasks", "task_lists", "sync_metadata", "sync_operations"}
 
 
 def test_old_and_new_commands(run, tmp_path):
