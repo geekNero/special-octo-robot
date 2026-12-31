@@ -1,8 +1,7 @@
 # Devcord implementation plan · Undo, Plan, Focus and Statistics
 
-**Status — Phase 3 complete.** Schema 3 records seven local days of activity.
-Phase 4, Daily Plan, is next. Decide how older clients will handle plan
-membership events before sending them.
+**Status — Phase 4 complete.** Daily Plan is ready for testing. Phase 5
+will add Focus for unfinished tasks selected in today's plan.
 
 **Starting point** — `feature/daily-workflow` from
 [`master` at 872521d](https://github.com/geekNero/special-octo-robot/commit/872521d5d83948b21442ec9d4f09853772d74ad1)
@@ -16,7 +15,7 @@ membership events before sending them.
 | [x] 1 | Kanban undo, redo and deferred saves | Verify real key sequences, cascades, responsiveness and sync races |
 | [x] 2 | Reuse the same editing session in Edit | Verify nested tasks, archive, search and immediate CLI actions |
 | [x] 3 | Rolling seven-day activity | Verify upgrade, local recording, incoming events and expiry |
-| [ ] 4 | Daily Plan across lists | Verify selection, switching days and compatibility with existing sync |
+| [x] 4 | Daily Plan across lists | Verify selection, switching days and compatibility with existing sync |
 | [ ] 5 | Focus from today's plan | Verify timing, description editing and interruption handling |
 | [ ] 6 | Seven-day Statistics | Verify daily totals and read-only day details |
 
@@ -199,43 +198,39 @@ for Phase 4. No new commands or sync operation types were added.
 
 ## 4. Daily Plan
 
-`devcord plan` opens today's cross-list workspace. Show current selections,
-completed work and today's relevant deadline suggestions without duplicating
-tasks. Start each day with an empty selection. Never carry over yesterday's
-tasks or show a previous-plan section. A task remains available through
-explicit search. Selection never changes a deadline or the active list.
+### Implementation record
 
-Use a searchable cross-list picker, list names and task paths to distinguish
-similar titles. Reuse editing, details, search and deferred changes. Use task
-UUIDs across lists since local integer IDs can collide. Prioritize simple
-ordering. No manual ranking column is needed initially.
+[Phase 4 code](https://github.com/geekNero/special-octo-robot/commit/e4a0bb0b662a7e80c369f9e393336b73e9ab8a36)
+adds `devcord plan` in `app/plan.py`. Today shows selected open tasks,
+Due today suggests other tasks due today and Completed today shows tasks
+finished today. No overdue backlog or previous selection carries over.
+An open Plan saves pending actions on the original date at local midnight.
 
-Proposed bindings are `a` to select tasks, `T` to toggle membership in Plan,
-Kanban and Edit, and `F` to focus a selected task. Keep removal from a plan
-distinct from deleting a task. Save pending changes before entering Focus.
-Test list collisions, selection undo, midnight rollover, deleted tasks and
-incoming changes while the picker is open.
-
-**Sync decision before implementation.** Preserve the intent to share today's
-selection through events. Existing status and time events already carry the
-other activity data. A candidate is a membership change keyed by the existing
-task UUID and event timestamp, including deselection. Retention stays local.
-No activity row ID needs to travel. Use deterministic latest-change ordering
-for concurrent toggles. A full ordered plan replacement is unnecessary if
-ordering remains unimportant.
-
-Devcord 3.0 validates UUIDs and requires contiguous operations. An unknown
-operation can block replay of subsequent task edits. Before sending any new
-kind, decide how older peers will remain safe and test a mixed-version pair.
-Do not silently drop operations or place activity in snapshots to solve this.
-A snapshot-only join cannot reconstruct earlier selections without a later
-event. Document this limitation.
+- Press `a` to search open tasks in all lists by title, list or parent path.
+  Enter adds a match. Within the plan, `/` searches the visible sections.
+  Press `T` in Plan, Edit or Kanban to change membership. The deadline and
+  active list stay unchanged. Deletion remains a separate confirmed action.
+- The cross-list browser keys tasks and parent links by UUID. Each task
+  retains its list name and local ID for save-time validation. Plan uses
+  the same pending edits, undo, redo and SQLite transaction as Edit.
+- Selection and removal use the existing task UUID and event timestamp.
+  A zero-minute `task.time_adjust` with a boolean `plan_selected` can pass
+  through Devcord 3.0 without blocking the next sequence. New clients
+  handle the selection separately from time. The latest event wins per
+  local day and task. Plan clocks expire with activity. Snapshots omit
+  both, so a join can miss selections before the starting snapshot.
+- All 241 tests passed from source and an installed wheel on Linux.
+  A pseudo-terminal check exercised cross-list selection, undo, redo,
+  Ctrl+S and removal without deleting the task. A separate two-database
+  check with the actual 3.0.0 checkout at 872521d verified duplicate
+  replay, later edits and time adjustments in both directions.
 
 ## 5. Focus
 
 `devcord focus` offers only unfinished tasks selected for today. There is no
 all-tasks fallback. If the picker is empty, direct the user to `devcord plan`.
-Selecting a task from Plan should open the same screen.
+Use `F` from Plan for an unfinished selected task. Save pending changes
+before opening Focus. Keep Enter available for status changes.
 
 - Show the task, subtask progress, elapsed timer, today's minutes and
   lifetime minutes beside a small multiline editor. The editor writes to
@@ -270,8 +265,6 @@ IDs, deletion and expiry after a gap longer than a week.
 
 | Topic | Proposed default or unresolved choice |
 | --- | --- |
-| Plan presentation | Omit an automatic overdue backlog to keep yesterday's tasks out. Confirm deadline sections and bindings before changing existing screens. |
-| Plan sync | Decide the compatibility strategy and whether membership events replace the earlier full-list proposal. |
 | Timer and corrections | Decide the periodic flush interval and whether Focus pauses for a new day's empty plan. |
 
 ## Verification for each implementation step
