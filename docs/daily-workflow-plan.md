@@ -1,7 +1,7 @@
 # Devcord implementation plan · Undo, Plan, Focus and Statistics
 
-**Status — Phase 4 complete.** Daily Plan is ready for testing. Phase 5
-will add Focus for unfinished tasks selected in today's plan.
+**Status — Phase 5 complete.** Focus is ready for testing. Phase 6 will
+add seven-day Statistics and read-only day details.
 
 **Starting point** — `feature/daily-workflow` from
 [`master` at 872521d](https://github.com/geekNero/special-octo-robot/commit/872521d5d83948b21442ec9d4f09853772d74ad1)
@@ -16,7 +16,7 @@ will add Focus for unfinished tasks selected in today's plan.
 | [x] 2 | Reuse the same editing session in Edit | Verify nested tasks, archive, search and immediate CLI actions |
 | [x] 3 | Rolling seven-day activity | Verify upgrade, local recording, incoming events and expiry |
 | [x] 4 | Daily Plan across lists | Verify selection, switching days and compatibility with existing sync |
-| [ ] 5 | Focus from today's plan | Verify timing, description editing and interruption handling |
+| [x] 5 | Focus from today's plan | Verify timing, description editing and interruption handling |
 | [ ] 6 | Seven-day Statistics | Verify daily totals and read-only day details |
 
 Keep releases, version bumps and unrelated features outside this plan.
@@ -227,25 +227,28 @@ An open Plan saves pending actions on the original date at local midnight.
 
 ## 5. Focus
 
-`devcord focus` offers only unfinished tasks selected for today. There is no
-all-tasks fallback. If the picker is empty, direct the user to `devcord plan`.
-Use `F` from Plan for an unfinished selected task. Save pending changes
-before opening Focus. Keep Enter available for status changes.
+[Phase 5 code](https://github.com/geekNero/special-octo-robot/commit/8051ed785bbc866711728aeb74aaa328cf4a8bc2)
+adds `devcord focus` and `F` in Plan. Both require an unfinished task
+selected for the current local day. Plan saves pending changes before
+opening Focus. Enter in Plan still changes status.
 
-- Show the task, subtask progress, elapsed timer, today's minutes and
-  lifetime minutes beside a small multiline editor. The editor writes to
-  the existing task description. Preserve existing content and reuse
-  description sync. No new notes field, activity feed or notes table.
-- Proposed keys are Tab for the editor, Space to pause or resume, `s` to
-  switch and `c` to complete. Keep typing isolated from shortcuts. Check a
-  narrow Termux terminal as well as desktop layouts.
-- Flush elapsed time on pause, switch, completion and exit. Use the same
-  time-adjustment path for periodic saves. Carry fractional minutes between
-  flushes and split intervals at local midnight. Avoid double counting on
-  retry. Keep external time commands available.
-- Test an empty plan, removal or completion on another device, midnight,
-  interrupted description editing, repeated pauses and switching tasks.
-  Never switch the editor or running timer silently to a different task.
+- Choosing a task starts its timer and preserves status. Space pauses or
+  resumes, `s` switches, `c` completes the subtree and `q` exits. Tab opens
+  the existing description. Tab or Ctrl+S saves it and Esc discards the
+  draft. The editor moves below the timer on narrow screens.
+- Each full minute uses the existing additive task adjustment. A monotonic
+  timer retains remaining seconds per task across pauses and switches
+  within the screen. Only committed minutes are acknowledged. At midnight
+  cap the interval at the local day boundary and require a new selection.
+  Partial minutes expire on exit or at midnight.
+- SQLite changes refresh task data by UUID. Remote completion, removal
+  or deletion stops timing. Preserve an open draft and block conflicting
+  saves. Focus uses existing task events and daily activity columns.
+- All 261 tests passed from source and an installed wheel on Linux. Tests
+  cover two-database sync, midnight, terminal interruption, manual time
+  adjustments and failed writes. Linux pseudo-terminals exercised the wheel
+  at 40×14, 40×18 and 100×24. One real minute saved while the description
+  remained a draft. Saving it and exiting left exactly one minute on disk.
 
 ## 6. Statistics
 
@@ -260,12 +263,6 @@ renamed tasks and a “Deleted task” label for missing UUIDs. Preserve totals
 even when a task or list no longer exists. Historical details never repopulate
 Plan. Test empty weeks, zero-duration bars, repeat completions, cross-list
 IDs, deletion and expiry after a gap longer than a week.
-
-## Decisions for later phases
-
-| Topic | Proposed default or unresolved choice |
-| --- | --- |
-| Timer and corrections | Decide the periodic flush interval and whether Focus pauses for a new day's empty plan. |
 
 ## Verification for each implementation step
 
