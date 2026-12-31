@@ -233,23 +233,37 @@ def test_picker_separates_title_and_path_and_highlights_matches(
     assert ui.rows() == original
 
 
-def test_picker_scroll_and_resize_keep_selected_result_visible(db, picker, monkeypatch):
+@pytest.mark.parametrize("key", ["a", "/"])
+def test_picker_scroll_and_resize_keep_selected_result_visible(
+    db, picker, monkeypatch, key
+):
     for i in range(12):
-        application.add_task(db, "tasks", f"Item {i:02d} 長いタスク名")
+        application.add_task(
+            db, "tasks", f"Item {i:02d} 長いタスク名", deadline=date.today()
+        )
     ui = Plan(PlanBrowser(db))
-    ui.press("a")
-    for height, width, lines_per_task in [(11, 36, 2), (9, 48, 1), (14, 80, 2)]:
+    assert "─" not in "".join(text for _, text in ui.rows())
+    ui.press(key)
+    for height, width, lines_per_task, count in [
+        (11, 36, 2, 2),
+        (9, 48, 1, 3),
+        (14, 80, 2, 3),
+        (12, 48, 2, 3),
+        (5, 48, 1, 1),
+    ]:
         monkeypatch.setattr(
             ui.app.output, "get_size", lambda: Size(rows=height, columns=width)
         )
         for _ in range(12):
             ui.press("down")
             rendered = "".join(text for _, text in ui.rows()).splitlines()
-            assert len(rendered) == ((height - 4) // lines_per_task) * lines_per_task
+            stride = lines_per_task + 1
+            assert len(rendered) == count * stride - 1 <= height - 4
             assert all(cell_len(line) == width for line in rendered)
-            assert any(
-                ui.browser.current.title in line for line in rendered[::lines_per_task]
-            )
+            assert [i for i, line in enumerate(rendered) if "─" in line] == [
+                i * stride - 1 for i in range(1, count)
+            ]
+            assert any(ui.browser.current.title in line for line in rendered[::stride])
     ui.press("up")
     ui.press(Keys.Enter)
     assert ui.browser.current.title.startswith("Item 11")

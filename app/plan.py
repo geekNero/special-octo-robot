@@ -157,12 +157,12 @@ class Plan(Picker):
         b = self.browser
         size = self.app.output.get_size()
         height = max(1, size.rows - 3 - int(self.searching))
-        # Keep at least three results visible in short terminal panes.
         expanded = self.searching and height >= 6 and size.columns >= 16
         if self.searching:
             if not b.rows:
                 return "  No matches" if self.search.text else "  No more open tasks"
-            capacity = height // 2 if expanded else height
+            # Each result needs a divider except the last visible one.
+            capacity = (height + 1) // (3 if expanded else 2)
             first = max(0, min(b.index - capacity // 2, len(b.rows) - capacity))
             lines = b.rows[first : first + capacity]
         else:
@@ -180,9 +180,13 @@ class Plan(Picker):
             first = max(0, min(cursor - height // 2, len(lines) - height))
             lines = lines[first : first + height]
         result = []
+        separator = ("", "\n")
+        if self.searching:
+            rule = ("─" * max(1, size.columns - 2)).center(size.columns)
+            separator = ("#526c7c", f"\n{rule}\n")
         for item in lines:
             if result:
-                result.append(("", "\n"))
+                result.append(separator)
             if isinstance(item, str):
                 result.append(
                     (
