@@ -190,7 +190,11 @@ class TaskScreen:
         try:
             return self.app.run(set_exception_handler=False)
         except (EOFError, KeyboardInterrupt):
+            self.on_interrupt()
             return None
+
+    def on_interrupt(self):
+        """Allow a running timer to stop even if the terminal disconnects."""
 
     async def watch_changes(self):
         # Run on the input loop so a reload never interrupts a key handler.

@@ -132,7 +132,7 @@ log commands never launch the service.
 
 The service exchanges changes on startup, listens for Gmail IMAP IDLE
 notifications and renews IDLE every 25 minutes. It checks SQLite every five
-minutes for unsent work, including edits in long-running Plan, Kanban, Add and Edit
+minutes for unsent work, including edits in long-running Plan, Focus, Kanban, Add and Edit
 sessions. Direct edits and exiting a changed interactive session request
 an immediate upload. **Only saved edits sync.** A manual sync or incoming
 change can also flush the queue early.
@@ -157,7 +157,7 @@ Other platforms can continue to use manual sync.
 
 ## Live refresh
 
-On a configured device, Plan, Kanban, Edit, Add and the single-action pickers
+On a configured device, Plan, Focus, Kanban, Edit, Add and the single-action pickers
 check SQLite every half second for newly applied remote operations. This
 works with both the listener and a manual sync in another terminal.
 The screens make no Gmail requests. Local saves, upload acknowledgements
@@ -177,6 +177,21 @@ and listener status updates do not interrupt typing.
   notice. Check the destination before creating the task.
 - If a sync arrives just as you submit a change, Devcord skips the stale
   action. Review the refreshed screen and repeat the action if needed.
+
+## Focus
+
+The running timer and unsaved description stay on this device. Each full
+minute uses the existing additive time adjustment, so manual corrections
+and minutes from another device still count. Pause before switching devices
+to avoid timing the same work twice. Save the description with Tab or
+Ctrl+S in the editor before syncing.
+
+Focus follows the task across renames. If another device updates its
+description during editing, Focus keeps the draft visible and blocks a
+conflicting save. Copy your draft before pressing Esc to reload the saved
+text. Completion, removal from today's plan or deletion stops the timer.
+Whole minutes can still be credited to a removed or completed task. Deletion
+prevents further time adjustments. Select another task explicitly with `s`.
 
 ## Daily Plan
 

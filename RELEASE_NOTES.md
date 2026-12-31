@@ -1,5 +1,9 @@
 # Unreleased
 
+- Start `devcord focus` or press `F` in Plan to time an unfinished task
+  selected for today. Space pauses, Tab edits the task description,
+  `s` switches tasks and `c` completes the task and its subtasks. Focus
+  saves whole minutes and stops at local midnight.
 - `devcord plan` brings together selected work, other tasks due today and
   today's completions across all lists. Press `a` to find open tasks or
   subtasks. Press `T` in Plan, Edit or Kanban to toggle a selection.
@@ -21,7 +25,7 @@
 - All three screens save after 15 seconds without edits, after five minutes of
   continuous editing or on exit. Creating a task or switching lists in
   Kanban also saves. Each save clears undo and redo.
-- Incoming sync discards unsaved edits. Other commands and devices see
+- Incoming sync discards unsaved edits in Plan, Kanban and Edit. Other commands and devices see
   saved changes only. Standalone Add, single-action pickers and direct
   CLI edits still save immediately.
 

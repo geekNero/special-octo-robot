@@ -30,6 +30,7 @@ devcord list
 devcord add "Run tests" --subtask
 devcord list --subtasks
 devcord plan
+devcord focus
 devcord kanban
 devcord edit
 devcord edit -i
@@ -64,6 +65,7 @@ Adding a task leaves its deadline and the active list alone.
 | `a` | Search all lists for an open task to add |
 | `T` | Toggle today's selection in Plan, Edit or Kanban |
 | `/` | Search the tasks currently shown in Plan |
+| `F` | Save the plan and start Focus on the highlighted task in Today |
 | Space | View details, including the list and full task path |
 | Enter | Start, complete or reopen the highlighted task |
 | `n` `d` `e` `r` `b` `t` | Edit title, deadline, description, priority, label or minutes |
@@ -74,6 +76,38 @@ Adding a task leaves its deadline and the active list alone.
 task and its subtasks after confirmation. Plan shares Edit's 15-second
 idle save, five-minute maximum and save on exit. At local midnight an
 open Plan saves accepted changes against their original day and refreshes.
+
+## Focus
+
+Press `F` on an unfinished task in **Today** or run `devcord focus` and
+type part of its title, list or parent path. Use ↑ and ↓ to pick a result
+and Enter to start timing. If the picker is empty, open `devcord plan` and
+press `a` to choose a task. A deadline alone doesn't put a task in Focus.
+
+The timer starts immediately and leaves the task's status unchanged. The
+screen shows elapsed time, today's total, lifetime total and progress on
+direct subtasks. The description sits beside the timer or below it on
+narrow terminals.
+
+| Key | Action |
+|---|---|
+| Space | Pause or resume timing |
+| Tab | Edit the existing description. Enter inserts a new line |
+| Tab or Ctrl+S in the editor | Save the description and return to the timer |
+| Esc in the editor | Discard the draft and reload the saved description |
+| `s` | Pause and choose another planned task. Esc returns to the paused task |
+| `c` | Complete the task and its subtasks immediately and leave Focus |
+| `q` or Esc | Leave Focus and return to Plan or the shell |
+
+Devcord adds each full minute to the task. Leftover seconds stay with
+each task across pauses and switches until you leave Focus or the local
+day ends. At midnight the timer stops. Choose a task from the new day's
+plan to start again. Focus saves directly, outside Plan's undo history.
+
+If another device completes, removes or deletes the task, the timer
+stops and any description draft stays on screen. A conflicting description
+edit also blocks saving. Copy any text you want to keep before pressing
+Esc to load the latest version.
 
 ## Optional Gmail sync
 
@@ -96,7 +130,7 @@ devices can be online at different times. Each keeps its own selected list.
    with the next regular task or list command when credentials are saved.
 
 Press Ctrl+S in Plan, Kanban or Edit before running `devcord sync` to wait for
-pending uploads. Plan, Kanban, Edit, Add and task pickers refresh when new changes
+pending uploads. Plan, Focus, Kanban, Edit, Add and task pickers refresh when new changes
 arrive. **Incoming sync discards unsaved edits in Plan, Kanban and Edit**, even
 when the remote change affects a different list.
 

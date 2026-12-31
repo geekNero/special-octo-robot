@@ -377,3 +377,97 @@ def test_plan_remote_changes_refresh_cross_list_picker(db, devices):
     receive(devices)
     assert ui.check_sync() and not ui.browser.rows
     assert database.current_list(db) == "tasks"
+
+
+def plan_on_peer(devices):
+    import time
+
+    from app import activity
+
+    peer, _ = devices
+    with database.write(peer):
+        for row in peer.execute(
+            "SELECT uuid FROM tasks WHERE title IN ('First','Second')"
+        ):
+            activity.set_selected(peer, row[0], True, time.time_ns())
+    receive(devices)
+
+
+@pytest.mark.parametrize("change", ["remove", "complete", "delete"])
+def test_focus_never_retargets_running_timer_or_draft(db, devices, change):
+    import time
+
+    from app import activity
+    from app.focus import MINUTE
+    from app.plan import Plan, PlanBrowser
+
+    plan_on_peer(devices)
+    peer, _ = devices
+    plan = Plan(PlanBrowser(db))
+    plan.press("F")
+    ui = plan.focus_screen
+    assert ui.task.title == "First"
+    ui.press(Keys.Tab)
+    ui.editor.text = "Draft"
+    ui.timer.elapsed = MINUTE
+    if change == "remove":
+        with database.write(peer):
+            activity.set_selected(peer, ui.task.uuid, False, time.time_ns())
+    elif change == "complete":
+        application.edit_task(peer, "tasks", 1, status=Status.DONE)
+    else:
+        application.edit_task(peer, "tasks", 1, delete=True)
+    receive(devices)
+    plan.check_sync()
+    assert ui.interrupted and not ui.timer.running and ui.task.title == "First"
+    assert ui.editor.text == "Draft" and ui.editing
+    ui.press(Keys.ControlS)
+    assert ui.editing
+    ui.press(Keys.Escape)
+    ui.press("s")
+    ui.press(Keys.Enter)
+    assert ui.task.title == "Second" and not ui.editor.text and not ui.task.time_spent
+    ui.press("q")
+    assert not plan.popup and plan.browser.current.title == "Second"
+    if change != "delete":
+        assert application.get_task(db, 1, 1).time_spent == 1
+        assert not application.get_task(db, 1, 1).description
+
+
+def test_focus_protects_concurrent_description_and_syncs_edits(db, devices):
+    from app.focus import Focus, FocusBrowser
+
+    plan_on_peer(devices)
+    peer, _ = devices
+    ui = Focus(FocusBrowser(db))
+    ui.press(Keys.Enter)
+    ui.press(Keys.Tab)
+    ui.editor.text = "Local"
+    application.edit_task(peer, "tasks", 1, description="Remote", minutes=5)
+    receive(devices)
+    ui.check_sync()
+    assert ui.task.time_spent == 5 and ui.editor.text == "Local"
+    ui.press(Keys.Tab)
+    assert ui.editing and "changed" in ui.error
+    assert application.get_task(db, 1, 1).description == "Remote"
+    ui.press(Keys.Escape)
+    assert ui.editor.text == "Remote"
+    ui.press(Keys.Tab)
+    ui.editor.text += "\nLocal"
+    ui.press(Keys.Tab)
+    sync.replay(peer, sync.pending(db))
+    assert application.get_task(peer, 1, 1).description == "Remote\nLocal"
+
+
+def test_focus_review_required_when_highlighted_task_disappears(db, devices):
+    from app.focus import Focus, FocusBrowser
+
+    plan_on_peer(devices)
+    ui = Focus(FocusBrowser(db))
+    application.edit_task(devices[0], "tasks", 1, delete=True)
+    receive(devices)
+    ui.check_sync()
+    ui.press(Keys.Enter)
+    assert ui.choosing and ui.timer is None
+    ui.press(Keys.Enter)
+    assert ui.task.title == "Second"

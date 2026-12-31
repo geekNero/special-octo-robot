@@ -5,6 +5,7 @@ from datetime import date
 from prompt_toolkit.keys import Keys
 from rich.cells import cell_len
 
+from . import database, journal
 from .console_helper import get_priority_color
 from .models import Status
 from .picker import Browser, load_tasks
@@ -18,6 +19,7 @@ DONE = "Completed today"
 HELP = f"""↑ ↓  or  k j    Move between tasks
 a    Find an open task in any list, then Enter to add
 /    Search this view by task, list or parent
+F    Save and focus on a selected open task
 Space    View task details
 Enter    Start → complete → reopen
 
@@ -139,6 +141,20 @@ def plan_row(b, task, width, *, expanded=False):
     return result
 
 
+def picker_rows(b, width, height):
+    """Fit as many search results as possible, including their dividers."""
+    expanded = height >= 6 and width >= 16
+    capacity = (height + 1) // (3 if expanded else 2)
+    first = max(0, min(b.index - capacity // 2, len(b.rows) - capacity))
+    rule = ("─" * max(1, width - 2)).center(width)
+    result = []
+    for task in b.rows[first : first + capacity]:
+        if result:
+            result.append(("#526c7c", f"\n{rule}\n"))
+        result.extend(plan_row(b, task, width, expanded=expanded))
+    return result
+
+
 class Plan(Picker):
     help_text = HELP
 
@@ -157,36 +173,27 @@ class Plan(Picker):
         b = self.browser
         size = self.app.output.get_size()
         height = max(1, size.rows - 3 - int(self.searching))
-        expanded = self.searching and height >= 6 and size.columns >= 16
         if self.searching:
             if not b.rows:
                 return "  No matches" if self.search.text else "  No more open tasks"
-            # Each result needs a divider except the last visible one.
-            capacity = (height + 1) // (3 if expanded else 2)
-            first = max(0, min(b.index - capacity // 2, len(b.rows) - capacity))
-            lines = b.rows[first : first + capacity]
-        else:
-            lines = []
-            cursor = 0
-            for label, group in b.groups.items():
-                if not group and label != TODAY:
-                    continue
-                lines.append(f" {label}  ·  {len(group)}")
-                if not group:
-                    lines.append("   Press a to choose tasks from any list.")
-                if b.current in group:
-                    cursor = len(lines) + group.index(b.current)
-                lines.extend(group)
-            first = max(0, min(cursor - height // 2, len(lines) - height))
-            lines = lines[first : first + height]
+            return picker_rows(b, size.columns, height)
+        lines = []
+        cursor = 0
+        for label, group in b.groups.items():
+            if not group and label != TODAY:
+                continue
+            lines.append(f" {label}  ·  {len(group)}")
+            if not group:
+                lines.append("   Press a to choose tasks from any list.")
+            if b.current in group:
+                cursor = len(lines) + group.index(b.current)
+            lines.extend(group)
+        first = max(0, min(cursor - height // 2, len(lines) - height))
+        lines = lines[first : first + height]
         result = []
-        separator = ("", "\n")
-        if self.searching:
-            rule = ("─" * max(1, size.columns - 2)).center(size.columns)
-            separator = ("#526c7c", f"\n{rule}\n")
         for item in lines:
             if result:
-                result.append(separator)
+                result.append(("", "\n"))
             if isinstance(item, str):
                 result.append(
                     (
@@ -197,7 +204,7 @@ class Plan(Picker):
                     )
                 )
             else:
-                result.extend(plan_row(b, item, size.columns, expanded=expanded))
+                result.extend(plan_row(b, item, size.columns))
         return result
 
     def footer(self):
@@ -207,15 +214,19 @@ class Plan(Picker):
             return " Enter Select  ↑↓ Move  Esc Cancel"
         task = self.browser.current
         hints = ["a Add"]
+        room = self.width
         if task:
             if task.selected:
                 hints.append("T Remove")
+                if task.status != Status.DONE:
+                    hints.append("F Focus")
+                    room -= 9
             elif task.status != Status.DONE:
                 hints.append("T Plan")
             hints.append("/ Find")
-            if self.width >= 56:
+            if room >= 56:
                 hints.append("Space Details")
-        hints.append("? Keys  q Quit" if self.width >= 40 else "?  q")
+        hints.append("? Keys  q Quit" if room >= 40 else "?  q")
         return " " + "  ".join(hints)
 
     def cancel(self):
@@ -224,6 +235,19 @@ class Plan(Picker):
 
     def press(self, key):
         b = self.browser
+        if not self.popup and not self.searching and key == "F":
+            from .focus import Focus, FocusBrowser
+
+            task = b.current
+            if not task or not task.selected or task.status == Status.DONE:
+                self.notice = "Select an unfinished task in today's plan first."
+            elif self.flush():
+                with database.read(self.db):
+                    self.focus_screen = Focus(
+                        FocusBrowser(self.db), entity=task.uuid, host=self
+                    )
+                    self.popup = "focus"
+            return
         if not self.popup and not self.searching and key == "a":
             b.adding = True
             return self.begin_search()
@@ -244,7 +268,24 @@ class Plan(Picker):
                 "The search result changed. Review the task before adding it."
             )
 
+    def return_from_focus(self, entity):
+        with database.read(self.db):
+            self.browser.reload("")
+            self.remote = journal.remote_checkpoint(self.db)
+        if entity in self.browser.tasks:
+            self.browser.focus(self.browser.tasks[entity])
+        self.close_popup()
+        self.app.layout.focus(self.listing)
+        self.focus_screen = None
+        self.notice = "Returned from Focus"
+
+    def on_interrupt(self):
+        if self.popup == "focus":
+            self.focus_screen.on_interrupt()
+
     def check_sync(self):
+        if self.popup == "focus":
+            return self.focus_screen.check_sync()
         if super().check_sync():
             return True
         b = self.browser

@@ -557,6 +557,7 @@ def plan():
     Press a to find open tasks by title, list or parent. Enter adds the
     highlighted task. T removes it from today's plan without deleting it.
     Use / to search this view, Space for details and ? for shortcuts.
+    F saves changes and starts Focus on a selected unfinished task.
 
     Use u to undo, Ctrl+R to redo and Ctrl+S to save. The plan starts fresh
     each local day. Incoming sync discards unsaved changes.
@@ -569,6 +570,29 @@ def plan():
     db = connection()
     with database.read(db):
         screen = Plan(PlanBrowser(db))
+    screen.run()
+
+
+@cli.command()
+def focus():
+    """Time an unfinished task from today's plan.
+
+    Type to search and press Enter to start. Space pauses or resumes.
+    Tab opens the description. Tab or Ctrl+S saves it and Esc cancels.
+    Use s to switch tasks, c to complete or q to exit. Time saves in
+    whole minutes. Use devcord plan to choose tasks for today.
+    """
+    from app.focus import EMPTY, Focus, FocusBrowser
+    from app.picker import require_terminal
+
+    db = connection()
+    with database.read(db):
+        browser = FocusBrowser(db)
+        if not browser.rows:
+            click.echo(EMPTY)
+            return
+        require_terminal("use devcord plan in a terminal to choose a task")
+        screen = Focus(browser)
     screen.run()
 
 
