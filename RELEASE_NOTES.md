@@ -1,4 +1,4 @@
-# Unreleased
+# Devcord 3.1.0
 
 - `devcord stats` shows seven days of time bars and completion counts,
   weekly totals and time by list. Select a day with ↑ or ↓ and press
