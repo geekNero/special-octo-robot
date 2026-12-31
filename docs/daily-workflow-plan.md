@@ -1,7 +1,7 @@
 # Devcord implementation plan · Undo, Plan, Focus and Statistics
 
-**Status — Phase 5 complete.** Focus is ready for testing. Phase 6 will
-add seven-day Statistics and read-only day details.
+**Status — All six phases implemented.** Seven-day Statistics and the
+read-only day view are ready for user testing.
 
 **Starting point** — `feature/daily-workflow` from
 [`master` at 872521d](https://github.com/geekNero/special-octo-robot/commit/872521d5d83948b21442ec9d4f09853772d74ad1)
@@ -17,7 +17,7 @@ add seven-day Statistics and read-only day details.
 | [x] 3 | Rolling seven-day activity | Verify upgrade, local recording, incoming events and expiry |
 | [x] 4 | Daily Plan across lists | Verify selection, switching days and compatibility with existing sync |
 | [x] 5 | Focus from today's plan | Verify timing, description editing and interruption handling |
-| [ ] 6 | Seven-day Statistics | Verify daily totals and read-only day details |
+| [x] 6 | Seven-day Statistics | Verify daily totals and read-only day details |
 
 Keep releases, version bumps and unrelated features outside this plan.
 Recurring tasks, an all-tasks Focus picker, separate progress notes, Linux
@@ -252,17 +252,28 @@ opening Focus. Enter in Plan still changes status.
 
 ## 6. Statistics
 
-`devcord stats` shows today and the six preceding calendar days, including
-empty days. Pair a duration bar with the completion count for each day.
-Show weekly time and completions and a time breakdown by list where task
-data still exists. Skip productivity scores and planned/unplanned ratios.
+[Phase 6 code](https://github.com/geekNero/special-octo-robot/commit/e9a91f35e350b76113ffa800ae30838b4f3407c5)
+adds `devcord stats` in `app/stats.py`. The overview pairs each day's
+duration bar with its completion count, including days with no activity.
+The longest positive day sets the scale. Negative adjustments remain
+visible in the numbers. The screen shows totals for seven local dates
+and time by list, beside the chart on wide terminals and below it on
+narrow terminals.
 
-Use Up/Down to select a day, Enter for a read-only breakdown by task and
-Esc to return. Include time and completion state. Use current titles for
-renamed tasks and a “Deleted task” label for missing UUIDs. Preserve totals
-even when a task or list no longer exists. Historical details never repopulate
-Plan. Test empty weeks, zero-duration bars, repeat completions, cross-list
-IDs, deletion and expiry after a gap longer than a week.
+- Use ↑ and ↓ to select a day, Enter to view its tasks, Esc to return
+  and `q` to quit. Page Up and Page Down scroll through lists or tasks.
+- The query reads saved time and completions from `daily_activity`.
+  A task selected for Plan alone has no effect. Current names come from
+  a left join on the task UUID. Missing tasks retain their contributions
+  under “Deleted tasks” until the local window expires.
+- The screen refreshes after a local or synced change and at midnight.
+  An open day stays selected until it expires. Reviewing history leaves
+  Plan untouched. There are no new tables, snapshot fields or sync events.
+- All 275 tests passed from source and an installed wheel on Linux. Checks
+  covered calendar boundaries, expiry, signed corrections, completion and
+  reopening, list deletion, duplicate replay and read-only navigation.
+  Pseudo-terminal checks at 40×14 and 100×24 exercised the installed command.
+  A separate CLI time adjustment refreshed weekly and daily totals live.
 
 ## Verification for each implementation step
 
