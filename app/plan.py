@@ -73,44 +73,68 @@ class PlanBrowser(Browser):
         return f"{task.title}  {self.path(task)}"
 
 
-def plan_row(b, task, width):
+def highlighted(value, width, style, hits, offset=0):
+    """Match positions refer to the title and path joined by two spaces."""
+    text = fit(value, width)
+    # A path match must never underline the title's padding or ellipsis.
+    visible = min(len(value), len(text) - int(text.endswith("…")))
+    last = 0
+    for hit in hits:
+        i = hit - offset
+        if 0 <= i < visible:
+            yield style, text[last:i]
+            yield style + " class:match", text[i]
+            last = i + 1
+    yield style, text[last:]
+
+
+def plan_row(b, task, width, *, expanded=False):
     active = task == b.current
     base = "class:selected " if active else ""
     prefix = (" › " if active else "   ") + SYMBOL[task.status] + " "
     if width < 16:
         return [(base, fit(prefix + task.title, width))]
     result = [(base + ACCENT[task.status], prefix)]
+    hits = b.matches[task.id] if b.matches is not None else ()
+    path = b.path(task)
+    offset = len(task.title) + 2
+    priority = f"P{task.priority}" if task.priority else ""
+    color = get_priority_color(task.priority)
+    deadline = due(task, b.day, short=True).plain
+    spent = duration(task.time_spent) if task.time_spent else ""
+
+    if expanded:
+        room = width - cell_len(prefix) - 1
+        badge = "  " + priority if priority and width >= 24 else ""
+        result.extend(highlighted(task.title, room - len(badge), base + "bold", hits))
+        result.append((base + color, badge + " "))
+        result.append(("", "\n"))
+        result.append((base, " " * cell_len(prefix)))
+        # Keep at least half the line for the list and parent path.
+        timing = "  ·  ".join(filter(None, (deadline, spent)))
+        budget = room // 2 - 2
+        if cell_len(timing) > budget:
+            timing = deadline or spent
+        suffix = "  " + timing if timing and cell_len(timing) <= budget else ""
+        result.extend(
+            highlighted(path, room - cell_len(suffix), base + "#a7bdcc", hits, offset)
+        )
+        result.append((base + "class:muted", suffix + " "))
+        return result
+
     right = ""
     if width >= 58:
-        right += fit(due(task, b.day, short=True).plain.rjust(10), 10)
+        right += fit(deadline.rjust(10), 10)
     if width >= 72:
-        right += fit((duration(task.time_spent) if task.time_spent else "").rjust(9), 9)
+        right += fit(spent.rjust(9), 9)
     room = width - cell_len(prefix + right) - 1
     if width >= 42:
-        result.append(
-            (
-                base + get_priority_color(task.priority),
-                f"P{task.priority} " if task.priority else "   ",
-            )
-        )
+        result.append((base + color, priority.ljust(3)))
         room -= 3
     path_width = max(4, room * 2 // 5)
-    title = fit(task.title, room - path_width - 2)
-    path = fit(b.path(task), path_width)
-    hits = b.matches[task.id] if b.matches is not None else ()
-    for text, style, offset in (
-        (title, base, 0),
-        (path, base + "class:muted", len(task.title) + 2),
-    ):
-        if offset:
-            result.append((base, "  "))
-        last = 0
-        for hit in hits:
-            i = hit - offset
-            if 0 <= i < len(text):
-                result.extend([(style, text[last:i]), (base + "class:match", text[i])])
-                last = i + 1
-        result.append((style, text[last:]))
+    result.extend(highlighted(task.title, room - path_width - 2, base, hits))
+    result.append((base, "  "))
+    result.extend(highlighted(path, path_width, base + "class:muted", hits, offset))
     result.append((base, right + " "))
     return result
 
@@ -131,12 +155,16 @@ class Plan(Picker):
 
     def rows(self):
         b = self.browser
-        height = max(1, self.app.output.get_size().rows - 3 - int(self.searching))
+        size = self.app.output.get_size()
+        height = max(1, size.rows - 3 - int(self.searching))
+        # Keep at least three results visible in short terminal panes.
+        expanded = self.searching and height >= 6 and size.columns >= 16
         if self.searching:
             if not b.rows:
                 return "  No matches" if self.search.text else "  No more open tasks"
-            first = b.index // height * height
-            lines = b.rows[first : first + height]
+            capacity = height // 2 if expanded else height
+            first = max(0, min(b.index - capacity // 2, len(b.rows) - capacity))
+            lines = b.rows[first : first + capacity]
         else:
             lines = []
             cursor = 0
@@ -161,11 +189,11 @@ class Plan(Picker):
                         "class:muted"
                         if item.startswith("   ")
                         else "class:accent bold",
-                        fit(item, self.width),
+                        fit(item, size.columns),
                     )
                 )
             else:
-                result.extend(plan_row(b, item, self.width))
+                result.extend(plan_row(b, item, size.columns, expanded=expanded))
         return result
 
     def footer(self):

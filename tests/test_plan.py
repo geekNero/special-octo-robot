@@ -3,6 +3,7 @@
 from datetime import date, datetime, timedelta
 
 import pytest
+from prompt_toolkit.data_structures import Size
 from prompt_toolkit.keys import Keys
 from rich.cells import cell_len
 
@@ -200,3 +201,55 @@ def test_plan_shortcut_only_while_browsing(db, picker, run, command):
     run("edit", "-tm", "5")
     assert not selected(db)
     assert application.get_task(db, 1, 1).time_spent == 5
+
+
+@pytest.mark.parametrize("key", ["a", "/"])
+def test_picker_separates_title_and_path_and_highlights_matches(
+    db, picker, monkeypatch, key
+):
+    title = "Review changes to the sync listener"
+    application.add_task(db, "tasks", "Release")
+    application.add_task(
+        db, "tasks", title, parent_id=1, priority=4, deadline=date.today()
+    )
+    application.edit_task(db, "tasks", 2, minutes=75)
+    ui = Plan(PlanBrowser(db))
+    monkeypatch.setattr(ui.app.output, "get_size", lambda: Size(rows=14, columns=48))
+    original = ui.rows()
+    ui.press(key)
+    ui.search.text = "tasks › release"
+    fragments = ui.rows()
+    first, second = "".join(text for _, text in fragments).splitlines()
+    assert title in first and first.endswith("P4 ")
+    assert "tasks › Release" in second and "Today  ·  1h 15m" in second
+    highlights = "".join(text for style, text in fragments if "class:match" in style)
+    assert highlights == "tasks › Release"
+    assert cell_len(first) == cell_len(second) == 48
+    ui.search.text = "review"
+    assert (
+        "".join(text for style, text in ui.rows() if "class:match" in style) == "Review"
+    )
+    ui.cancel()
+    assert ui.rows() == original
+
+
+def test_picker_scroll_and_resize_keep_selected_result_visible(db, picker, monkeypatch):
+    for i in range(12):
+        application.add_task(db, "tasks", f"Item {i:02d} 長いタスク名")
+    ui = Plan(PlanBrowser(db))
+    ui.press("a")
+    for height, width, lines_per_task in [(11, 36, 2), (9, 48, 1), (14, 80, 2)]:
+        monkeypatch.setattr(
+            ui.app.output, "get_size", lambda: Size(rows=height, columns=width)
+        )
+        for _ in range(12):
+            ui.press("down")
+            rendered = "".join(text for _, text in ui.rows()).splitlines()
+            assert len(rendered) == ((height - 4) // lines_per_task) * lines_per_task
+            assert all(cell_len(line) == width for line in rendered)
+            assert any(
+                ui.browser.current.title in line for line in rendered[::lines_per_task]
+            )
+    ui.press("up")
+    ui.press(Keys.Enter)
+    assert ui.browser.current.title.startswith("Item 11")
