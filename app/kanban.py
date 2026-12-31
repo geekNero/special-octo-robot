@@ -1,9 +1,5 @@
 """Keyboard-driven status board for one task list and hierarchy level."""
 
-import asyncio
-import sqlite3
-from collections import defaultdict
-from dataclasses import replace
 from datetime import date, timedelta
 
 from prompt_toolkit.filters import Condition
@@ -14,9 +10,8 @@ from . import application, database
 from .add_form import AddForm, Draft
 from .console_helper import get_priority_color
 from .models import Status
-from .picker import NEXT, Browser, loaded_progress
-from .terminal import EDIT_KEYS, FIELDS, Picker, fit
-from .undo import History, load_tasks, subtree
+from .picker import NEXT, Browser, load_tasks
+from .terminal import EDIT_KEYS, Picker, fit
 from .views import ACCENT, SYMBOL, due, duration, tree_badge
 
 COLUMNS = tuple(Status)
@@ -48,62 +43,18 @@ class Board(Browser):
         super().__init__(load_tasks(db, table), table, db=db)
         self.set_level(None)
 
-    def _load(self, tasks):
-        self.history = History(self.db, self.table, self.list_uuid)
-        self.all = self.tasks = {t.id: t for t in tasks}
-        self._index()
-
-    def _index(self):
-        # Mirror list_tasks ordering and the completed window from loaded data.
+    def _filter(self, tasks):
+        self.tasks = self.all
+        self.children = self.all_children
         today = date.today()
         earliest = today - timedelta(days=6)
-        self.recent = set()
-        self.children = defaultdict(list)
-        self.progress = loaded_progress(self.tasks.values())
-        for key, task in self.tasks.items():
-            count = self.progress.get(key, (0, 0))[1]
-            if task.subtasks != count:
-                self.tasks[key] = replace(task, subtasks=count)
-            if task.status == Status.DONE and task.completed_at is not None:
-                if earliest <= date.fromtimestamp(task.completed_at) <= today:
-                    self.recent.add(key)
-
-        for task in self.ordered_tasks():
-            self.children[task.parent_id].append(task)
-
-    def ordered_tasks(self):
-        def order(task):
-            day = task.deadline
-            if task.status == Status.DONE:
-                day = (
-                    date.fromtimestamp(task.completed_at)
-                    if task.completed_at is not None
-                    else None
-                )
-            return task.status.value, day is None, day, -task.priority, task.id
-
-        return sorted(self.tasks.values(), key=order)
-
-    def descendant_count(self):
-        return sum(1 for _ in subtree(self.current, self.children)) - 1
-
-    def update(self, **changes):
-        task = self.current
-        if self.history.edit(task, self.tasks, self.children, changes):
-            self._index()
-            self._position(task.id)
-            return True
-        return False
-
-    def step(self, redo=False):
-        if redo and self.history.undone:
-            self.focus(self.tasks[self.history.undone[-1].task_id])
-        key = self.history.redo(self.tasks) if redo else self.history.undo(self.tasks)
-        if key is not None:
-            self._index()
-            self._position(key)
-            return True
-        return False
+        self.recent = {
+            task.id
+            for task in tasks
+            if task.status == Status.DONE
+            and task.completed_at is not None
+            and earliest <= date.fromtimestamp(task.completed_at) <= today
+        }
 
     def set_level(self, parent):
         self.parent = parent
@@ -171,10 +122,6 @@ class Board(Browser):
             self.archive = not self.archive
             self.populate()
             self.index = self.rows.index(task) if task in self.rows else 0
-
-    def refresh(self, task_id, items=None):
-        self._load(load_tasks(self.db, self.table) if items is None else items)
-        self._position(task_id)
 
     def _position(self, task_id):
         self.positions[self.column] = self.index
@@ -325,76 +272,6 @@ def board_rows(board, width, height):
 class Kanban(Picker):
     help_text = HELP
 
-    def __init__(self, browser):
-        super().__init__(browser)
-        self.app.pre_run_callables.append(
-            lambda: self.app.create_background_task(self.watch_pending())
-        )
-
-    async def watch_pending(self):
-        # Tick on the input loop, also for local-only boards without a listener.
-        while True:
-            await asyncio.sleep(1)
-            self.tick()
-
-    def tick(self):
-        remaining = self.browser.history.remaining
-        if remaining is not None:
-            if remaining == 0:
-                self.flush()
-            self.app.invalidate()
-
-    def save(self, **changes):
-        """Accept a field or shortcut into this session's undo history."""
-        task = self.browser.current
-        changed = self.browser.update(**changes)
-        if self.popup:
-            self.close_popup()
-        if changed:
-            action = "Deleted" if changes.get("delete") else "Edited"
-            if "status" in changes:
-                action = changes["status"].value
-            self.notice = f"{action} · {changes.get('title', task.title)}"
-
-    def flush(self):
-        b = self.browser
-        history = b.history
-        count = len(history.pending)
-        if not count:
-            history.undone.clear()
-            return True
-        try:
-            saved, _ = history.commit(self.remote)
-        except database.RemoteChange:
-            self.check_sync()
-            return False
-        except (ValueError, OverflowError, sqlite3.Error) as error:
-            # Don't repeatedly try a failing write on every timer tick.
-            history.due = None
-            self.error = self.notice = f"Save failed · {error}"
-            return False
-        self.error = ""
-        self.notice = f"Saved {count} change{'s' if count != 1 else ''}"
-        previous = b.current
-        b.reload(self.search.text, items=saved)
-        if (self.popup in FIELDS or self.popup == "x") and previous != b.current:
-            self.synced_notice("Selection changed. Review the task before editing.")
-        return True
-
-    def cancel(self):
-        if self.searching:
-            super().cancel()
-        elif self.flush():
-            self.app.exit()
-
-    def reload(self):
-        count = len(self.browser.history.pending)
-        super().reload()
-        if count:
-            self.notice = (
-                f"Synced · Discarded {count} unsaved change{'s' if count != 1 else ''}"
-            )
-
     def header(self):
         b = self.browser
         path = b.table
@@ -417,28 +294,10 @@ class Kanban(Picker):
             return super().rows()
         return board_rows(self.browser, self.width, self.app.output.get_size().rows - 3)
 
-    def context(self):
+    def task_context(self):
         b = self.browser
-        if self.searching or self.error:
-            return super().context()
-        h = b.history
-        if h.pending or h.undone:
-            remaining = h.remaining
-            timer = f" · {remaining}s" if remaining is not None else ""
-            hints = []
-            if h.pending:
-                hints.append(f"{len(h.pending)} unsaved{timer}")
-                hints.append("u Undo")
-            if h.undone:
-                hints.append("Ctrl+R Redo")
-            if h.pending:
-                hints.append("Ctrl+S Save")
-            summary = "   ".join(hints)
-            if self.notice:
-                summary += "   " + self.notice
-            return [("class:accent", fit(" " + summary, self.width))]
-        if self.notice:
-            return super().context()
+        if self.searching:
+            return super().task_context()
         if b.current:
             return fit(
                 f" {b.index + 1}/{len(b.rows)}  ·  {b.current.title}", self.width
@@ -471,7 +330,7 @@ class Kanban(Picker):
     def bindings(self):
         kb = super().bindings()
         browsing = Condition(lambda: not self.popup and not self.searching)
-        for key in ("s-left", "s-right", "tab", "backspace", "c-r", "c-s"):
+        for key in ("s-left", "s-right", "tab", "backspace"):
             kb.add(key, filter=browsing)(self.handle)
         return kb
 
@@ -511,17 +370,7 @@ class Kanban(Picker):
         if self.popup or self.searching:
             return super().press(key)
         b = self.browser
-        if key == "q":
-            self.cancel()
-        elif key == Keys.ControlS:
-            self.flush()
-        elif key in ("u", Keys.ControlR):
-            redo = key == Keys.ControlR
-            if b.step(redo):
-                self.notice = "Redone" if redo else "Undone"
-            else:
-                self.notice = "Nothing to redo" if redo else "Nothing to undo"
-        elif key in ("left", "h", "right", "l"):
+        if key in ("left", "h", "right", "l"):
             target = b.neighbor(-1 if key in ("left", "h") else 1)
             if target:
                 b.switch(target)

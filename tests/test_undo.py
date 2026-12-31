@@ -1,4 +1,4 @@
-"""Kanban edits stay local to the board until a save boundary."""
+"""Interactive edits stay local to the session until a save boundary."""
 
 import json
 from contextlib import closing
@@ -14,10 +14,12 @@ from app import application, database, sync, undo
 from app.config import data_paths
 from app.kanban import Board, Kanban
 from app.models import Status
+from app.picker import Browser
+from app.terminal import Picker
 
 
 @pytest.fixture
-def board(db):
+def hierarchy(db):
     application.add_task(db, "tasks", "Root")
     application.add_task(db, "tasks", "Other")
     application.add_task(db, "tasks", "Done", parent_id=1, status=Status.DONE)
@@ -26,7 +28,19 @@ def board(db):
     with db:
         db.execute("UPDATE tasks SET completed_at=1 WHERE id=3")
     with create_app_session(input=DummyInput(), output=DummyOutput()):
-        yield Kanban(Board(db, "tasks"))
+        yield
+
+
+@pytest.fixture
+def board(db, hierarchy):
+    return Kanban(Board(db, "tasks"))
+
+
+@pytest.fixture(params=["edit", "kanban"])
+def screen(db, hierarchy, request):
+    if request.param == "edit":
+        return Picker(Browser(undo.load_tasks(db, "tasks"), "tasks", db=db))
+    return Kanban(Board(db, "tasks"))
 
 
 def test_completion_is_one_action_and_restores_exact_state(board, db):
@@ -94,60 +108,60 @@ def test_invalid_and_unchanged_edits_do_not_consume_undo_or_redo(board):
     assert b.current.title == "Root" and b.current.time_spent == 15
 
 
-def test_no_queries_during_edits_one_commit_and_one_reload(board, db):
+def test_no_queries_during_edits_one_commit_and_one_reload(screen, db):
     queries = []
     db.set_trace_callback(queries.append)
     for _ in range(10):
-        board.save(minutes=1)
-    board.press("x")
-    board.press("n")
-    board.press("u")
-    board.press(Keys.ControlR)
+        screen.save(minutes=1)
+    screen.press("x")
+    screen.press("n")
+    screen.press("u")
+    screen.press(Keys.ControlR)
     assert queries == []
-    board.press(Keys.ControlS)
+    screen.press(Keys.ControlS)
     assert queries.count("COMMIT") == 1
     assert queries.count(undo.SELECT.replace("?", "1")) == 1
     assert application.get_task(db, 1, 1).time_spent == 10
-    assert not board.browser.history.pending
+    assert not screen.browser.history.pending
 
 
-def test_fake_clock_autosave_preserves_unsubmitted_field(board, db, monkeypatch):
+def test_fake_clock_autosave_preserves_unsubmitted_field(screen, db, monkeypatch):
     now = 0
     monkeypatch.setattr(undo, "monotonic", lambda: now)
-    board.press("i")
+    screen.press("i")
     now = 10
-    board.save(priority=4)
+    screen.save(priority=4)
     now = 20
-    board.press("n")
-    board.field.text = "Draft"
-    board.tick()
+    screen.press("n")
+    screen.field.text = "Draft"
+    screen.tick()
     assert application.get_task(db, 1, 1).status == Status.PENDING
-    assert "5s" in board.context()[0][1]
+    assert "5s" in screen.context()[0][1]
     now = 25
-    board.tick()
-    assert board.field.text == "Draft" and board.popup == "n"
+    screen.tick()
+    assert screen.field.text == "Draft" and screen.popup == "n"
     saved = application.get_task(db, 1, 1)
     assert (
         saved.title == "Root" and saved.status == Status.ACTIVE and saved.priority == 4
     )
-    board.press(Keys.Enter)
-    board.press("u")
-    assert board.browser.current.title == "Root"
-    assert not board.browser.history.pending
+    screen.press(Keys.Enter)
+    screen.press("u")
+    assert screen.browser.current.title == "Root"
+    assert not screen.browser.history.pending
 
 
-def test_timer_caps_continuous_edits_and_preserves_search(board, db, monkeypatch):
+def test_timer_caps_continuous_edits_and_preserves_search(screen, db, monkeypatch):
     now = 0
     monkeypatch.setattr(undo, "monotonic", lambda: now)
     for now in range(0, 300, 10):
-        board.save(minutes=1)
-    board.begin_search("Other")
+        screen.save(minutes=1)
+    screen.begin_search("Other")
     now = 300
-    board.tick()
+    screen.tick()
     assert application.get_task(db, 1, 1).time_spent == 30
-    assert board.searching and board.browser.current.title == "Other"
-    board.cancel()
-    assert board.browser.current.title == "Root"
+    assert screen.searching and screen.browser.current.title == "Other"
+    screen.cancel()
+    assert screen.browser.current.title == "Root"
 
 
 def test_task_creation_is_atomic_with_edits_even_across_lists(board, db):
@@ -190,15 +204,16 @@ def test_add_uses_pending_parent_and_cancel_preserves_undo(board):
     assert board.browser.current.title == "Renamed"
 
 
+@pytest.mark.parametrize("command", ["edit", "kanban"])
 def test_save_error_rolls_back_whole_batch_and_allows_retry(
-    db, picker, monkeypatch, run
+    db, picker, monkeypatch, run, command
 ):
     application.add_task(db, "tasks", "One")
     sync.enable(db)
     db.execute("""CREATE TRIGGER reject BEFORE UPDATE ON tasks WHEN new.priority=3
         BEGIN SELECT RAISE(ABORT, 'interrupted'); END""")
     pending = []
-    original = Kanban.flush
+    original = Picker.flush
 
     def flush(ui):
         result = original(ui)
@@ -209,9 +224,9 @@ def test_save_error_rolls_back_whole_batch_and_allows_retry(
             assert application.get_task(db, 1, 1).status == Status.PENDING
         return result
 
-    monkeypatch.setattr(Kanban, "flush", flush)
+    monkeypatch.setattr(Picker, "flush", flush)
     picker("ir3quq")
-    run("kanban")
+    run(command)
     assert pending == [2]
     assert [op["kind"] for op in sync.pending(db)] == ["task.status"]
 

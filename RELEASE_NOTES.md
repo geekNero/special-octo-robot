@@ -1,11 +1,14 @@
 # Unreleased
 
-- Kanban supports undo (`u`), redo (Ctrl+R) and immediate save (Ctrl+S).
-  One undo restores a deleted or completed subtree. The board saves after
-  15 seconds without edits or five minutes of continuous edits. Creating
-  a task, switching lists or quitting also saves and clears undo history.
-- Incoming sync discards unsaved board edits. Other commands and devices
-  see saved changes only. Edit and direct CLI actions still save immediately.
+- Kanban and interactive Edit support undo (`u`), redo (Ctrl+R) and manual
+  save (Ctrl+S). One undo restores an entire deleted or completed subtree,
+  including hidden tasks. Undo also works in the completed archive.
+- Both screens save after 15 seconds without edits, after five minutes of
+  continuous editing or on exit. Creating a task or switching lists in
+  Kanban also saves. Each save clears undo and redo.
+- Incoming sync discards unsaved edits. Other commands and devices see
+  saved changes only. Standalone Add, single-action pickers and direct
+  CLI edits still save immediately.
 
 # Devcord 3.0.0
 

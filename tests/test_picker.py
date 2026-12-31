@@ -4,9 +4,11 @@ from datetime import date, timedelta
 import pytest
 from prompt_toolkit.application import create_app_session
 from prompt_toolkit.input import DummyInput
+from prompt_toolkit.keys import Keys
 from prompt_toolkit.output import DummyOutput
 
 from app import application
+from app.models import Status
 from app.picker import Browser, deadline, load_tasks
 from app.terminal import Picker
 
@@ -162,3 +164,97 @@ def test_weekdays_and_date_preview():
     assert deadline("today", friday) == friday
     assert deadline("-2", friday) == date(2025, 12, 31)
     assert deadline("31/12/2026", friday) == date(2026, 12, 31)
+
+
+def test_completion_and_deletion_include_hidden_descendants(db, picker):
+
+    application.add_task(db, "tasks", "Parent")
+    application.add_task(db, "tasks", "Hidden", parent_id=1, status=Status.DONE)
+    application.add_task(db, "tasks", "Leaf", parent_id=2)
+    b = Browser(load_tasks(db, "tasks"), "tasks", db=db)
+    ui = Picker(b)
+    original = b.all.copy()
+    assert set(b.tasks) == {1, 3}
+    ui.press("c")
+    assert not b.rows and len(b.history.pending) == 1
+    assert b.progress == {1: (1, 1), 2: (1, 1)}
+    assert application.get_task(db, 1, 3).status == Status.PENDING
+    ui.press("u")
+    assert b.all == original and b.current.id == 1
+    assert b.progress == {1: (1, 1), 2: (0, 1)}
+    ui.press("x")
+    assert "2 subtasks" in ui.field.text
+    ui.press("y")
+    assert not b.all
+    ui.press("u")
+    assert b.all == original and b.current.id == 1
+    ui.press(Keys.ControlR)
+    assert ui.flush() and not load_tasks(db, "tasks")
+
+
+def test_last_visible_child_returns_to_searchable_level_on_undo(db, picker):
+
+    application.add_task(db, "tasks", "Parent")
+    application.add_task(db, "tasks", "Child", parent_id=1)
+    b = Browser(load_tasks(db, "tasks"), "tasks", db=db)
+    ui = Picker(b)
+    ui.begin_search("chd")
+    ui.press(Keys.Enter)
+    ui.press("c")
+    assert b.parent is None and b.current.id == 1
+    ui.press("u")
+    assert b.parent == 1 and b.current.id == 2
+    ui.begin_search("chd")
+    assert b.current.id == 2
+    ui.cancel()
+    ui.press(Keys.ControlR)
+    assert b.parent is None and b.current.id == 1
+    assert ui.flush() and b.progress[1] == (1, 1)
+
+
+def test_archive_reopen_checks_hidden_siblings_and_keeps_children(db, picker):
+
+    application.add_task(db, "tasks", "Old", status=Status.DONE)
+    application.add_task(db, "tasks", "Child", parent_id=1, status=Status.DONE)
+    application.add_task(db, "tasks", "Old")
+    b = Browser(load_tasks(db, "tasks"), "tasks", db=db, archive=True)
+    ui = Picker(b)
+    with pytest.raises(ValueError, match="same name"):
+        ui.press(Keys.Enter)
+    assert not b.history.pending
+    ui.save(title="Unique")
+    ui.press(Keys.Enter)
+    assert b.current.id == 2 and b.parent is None
+    ui.press("u")
+    assert b.current.title == "Unique" and b.children[1] == [b.tasks[2]]
+    ui.press(Keys.ControlR)
+    assert ui.flush() and b.current.id == 2
+    assert application.get_task(db, 1, 1).status == Status.PENDING
+    assert application.get_task(db, 1, 2).status == Status.DONE
+
+
+def test_edit_keyboard_history_and_single_action_search(run, picker):
+    run("add", "First")
+    run("add", "Unique")
+    picker("it5\ru\x12\x13u/unique\reu update\r\x1b")
+    run("edit")
+    rows = tasks(run)
+    assert rows["First"]["time_spent"] == 5
+    assert rows["First"]["status"] == "In Progress"
+    assert rows["Unique"]["description"] == "u update"
+    picker("u\r")
+    run("edit", "-tm", "3")
+    assert tasks(run)["Unique"]["time_spent"] == 3
+
+
+@pytest.mark.parametrize("args", [("-ar",), ("2",)])
+def test_archive_and_specific_task_undo_last_reopen(run, picker, args):
+    run("add", "Open")
+    run("add", "Finished")
+    run("edit", "2", "-c")
+    picker("\rut9\rq")
+    run("edit", *args)
+    assert list(tasks(run)) == ["Open"]
+    picker("\ru\x12q")
+    run("edit", *args)
+    assert tasks(run)["Finished"]["time_spent"] == 9

@@ -47,6 +47,10 @@ def editor(db):
     return Picker(Browser(load_tasks(db, "tasks"), "tasks", db=db))
 
 
+def board(db):
+    return Kanban(Board(db, "tasks"))
+
+
 def test_idle_board_follows_remote_card_without_a_keypress(db, devices, monkeypatch):
     peer, _ = devices
     ui = Kanban(Board(db, "tasks"))
@@ -200,13 +204,16 @@ def test_remote_commit_between_key_and_write_rejects_stale_action(db, devices):
     ui = editor(db)
     form = AddForm(db, "tasks", Draft(parent_id=1))
     form.title.text = "Not yet"
+    ui.save(title="Stale")
+    assert application.get_task(db, 1, 1).title == "First"
     application.edit_task(peer, "tasks", 1, title="Remote")
     receive(devices)
-    with pytest.raises(database.RemoteChange):
-        ui.save(title="Stale")
+    assert not ui.flush()
+    assert "Discarded 1 unsaved change" in ui.notice
+    assert ui.browser.current.title == "Remote"
+    assert not ui.browser.history.pending
     with pytest.raises(database.RemoteChange):
         form.create(False)
-    assert ui.check_sync() and ui.browser.current.title == "Remote"
     assert not sync.pending(db) and not db.in_transaction
     assert receive(devices) == 0 and not ui.check_sync()
 
@@ -263,9 +270,12 @@ def test_single_action_picker_updates_before_selection(db, devices):
 
 
 @pytest.mark.parametrize("on_save", [False, True])
-def test_board_sync_discards_only_unsaved_actions_even_at_commit(db, devices, on_save):
+@pytest.mark.parametrize("screen", [board, editor])
+def test_sync_discards_only_unsaved_actions_even_at_commit(
+    db, devices, on_save, screen
+):
     peer, listener = devices
-    ui = Kanban(Board(db, "tasks"))
+    ui = screen(db)
     ui.press("i")
     ui.save(title="Temporary")
     ui.press("u")
@@ -287,11 +297,12 @@ def test_board_sync_discards_only_unsaved_actions_even_at_commit(db, devices, on
     assert not sync.pending(db)
 
 
-def test_board_undo_has_no_sync_side_effects_and_commit_preserves_time(
-    db, devices, monkeypatch
+@pytest.mark.parametrize("screen", [board, editor])
+def test_undo_has_no_sync_side_effects_and_commit_preserves_time(
+    db, devices, monkeypatch, screen
 ):
     peer, _ = devices
-    ui = Kanban(Board(db, "tasks"))
+    ui = screen(db)
     stamp = 1_800_000_000_000_000_000
     monkeypatch.setattr("app.undo.time_ns", lambda: stamp)
     ui.press("x")
@@ -308,14 +319,15 @@ def test_board_undo_has_no_sync_side_effects_and_commit_preserves_time(
     assert all(op["kind"] == "task.status" for op in ops)
     assert all(op["payload"]["after"]["completed_at"] == stamp // 10**9 for op in ops)
     assert sync.replay(peer, ops) == 2 and sync.replay(peer, ops) == 0
-    assert Board(peer, "tasks").tasks == ui.browser.tasks
+    assert Board(peer, "tasks").tasks == ui.browser.all
 
 
-def test_board_autosaves_without_keypress_or_listener(db, monkeypatch):
+@pytest.mark.parametrize("screen", [board, editor])
+def test_autosaves_without_keypress_or_listener(db, monkeypatch, screen):
     application.add_task(db, "tasks", "Local")
     monkeypatch.setattr("app.undo.IDLE_SECONDS", 0.01)
     with create_app_session(input=DummyInput(), output=DummyOutput()):
-        ui = Kanban(Board(db, "tasks"))
+        ui = screen(db)
 
         def start():
             asyncio.get_running_loop().call_later(

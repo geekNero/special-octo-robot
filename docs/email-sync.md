@@ -135,11 +135,12 @@ sessions. Direct edits and exiting a changed interactive session request
 an immediate upload. **Only saved edits sync.** A manual sync or incoming
 change can also flush the queue early.
 
-Kanban keeps edits available for undo until the next save. Press Ctrl+S in
-the board before running `devcord sync` in another terminal. The listener
-can only upload edits already saved to SQLite. The board saves after 15
-seconds without edits or five minutes of continuous editing. Creating a
-task, switching lists or exiting normally also saves pending changes.
+Kanban and interactive Edit keep changes available for undo until the next
+save. Press Ctrl+S while browsing before running `devcord sync` in another
+terminal. The listener can only upload edits already saved to SQLite.
+Both screens save after 15 seconds without edits, after five minutes of
+continuous editing or on normal exit. Creating a task or switching lists
+in Kanban also saves pending changes. Single-action commands save immediately.
 
 If you need to know an upload has finished before switching devices, run
 `devcord sync` and confirm the pending count is zero.
@@ -160,9 +161,9 @@ works with both the listener and a manual sync in another terminal.
 The screens make no Gmail requests. Local saves, upload acknowledgements
 and listener status updates do not interrupt typing.
 
-- When new remote operations arrive, Kanban discards its unsaved batch and
-  redo history, reloads the board and reports the number of discarded edits.
-  This also applies to changes received for a different list.
+- When new remote operations arrive, Kanban and interactive Edit discard
+  unsaved changes and redo history, reload and report the number of discarded
+  edits. This also applies to changes received for a different list.
 - A card follows its task to a new column. Searches, subtask levels and
   selection stay in place when possible. A renamed list stays open. If a
   list is removed, the screen falls back to the local active list.

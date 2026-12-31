@@ -2,13 +2,14 @@
 
 import sys
 from collections import Counter, defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, timedelta
 
 import click
 
 from . import application, database
 from .models import Status, Task
+from .undo import History, load_tasks, subtree
 
 NEXT = {
     Status.PENDING: ("Start", Status.ACTIVE),
@@ -85,14 +86,45 @@ class Browser:
 
     def _load(self, tasks):
         self.all = {t.id: t for t in tasks}
+        if self.db is None:
+            self.progress = {}
+            self._filter(self.all.values())
+            return
+        self.history = History(self.db, self.table, self.list_uuid)
+        self._index()
+
+    def _index(self):
+        # Cascades, duplicate checks and progress always use the real hierarchy.
+        # A filtered picker may hide a child or display it above a hidden parent.
+        self.progress = loaded_progress(self.all.values())
+        for key, task in self.all.items():
+            count = self.progress.get(key, (0, 0))[1]
+            if task.subtasks != count:
+                self.all[key] = replace(task, subtasks=count)
+        ordered = self.ordered_tasks()
+        self.all_children = defaultdict(list)
+        for task in ordered:
+            self.all_children[task.parent_id].append(task)
+        self._filter(ordered)
+
+    def ordered_tasks(self):
+        def order(task):
+            day = task.deadline
+            if task.status == Status.DONE:
+                day = (
+                    date.fromtimestamp(task.completed_at)
+                    if task.completed_at is not None
+                    else None
+                )
+            return task.status.value, day is None, day, -task.priority, task.id
+
+        return sorted(self.all.values(), key=order)
+
+    def _filter(self, tasks):
         self.tasks = {t.id: t for t in tasks if self.visible(t)}
         self.children = defaultdict(list)
-        for t in self.tasks.values():
-            # A status filter can hide the parent of a visible task.
-            self.children[self.level(t)].append(t)
-        self.progress = (
-            loaded_progress(self.all.values()) if self.db is not None else {}
-        )
+        for task in self.tasks.values():
+            self.children[self.level(task)].append(task)
 
     def visible(self, task):
         return self.db is None or (task.status == Status.DONE) == self.archive
@@ -183,17 +215,31 @@ class Browser:
             )
 
     def descendant_count(self):
-        return (
-            len(application.list_tasks(self.db, self.table, root=self.current.id)) - 1
-        )
+        return sum(1 for _ in subtree(self.current, self.all_children)) - 1
 
     def update(self, **changes):
         task = self.current
-        application.edit_task(self.db, self.table, task.id, **changes)
-        self.refresh(task.id)
+        if self.history.edit(task, self.all, self.all_children, changes):
+            self._index()
+            self._position(task.id)
+            return True
+        return False
+
+    def step(self, redo=False):
+        if redo and self.history.undone:
+            self.focus(self.tasks[self.history.undone[-1].task_id])
+        key = self.history.redo(self.all) if redo else self.history.undo(self.all)
+        if key is not None:
+            self._index()
+            self._position(key)
+            return True
+        return False
 
     def refresh(self, task_id, items=None):
         self._load(load_tasks(self.db, self.table) if items is None else items)
+        self._position(task_id)
+
+    def _position(self, task_id):
         # Edits can reorder siblings or remove the last visible child.
         if task_id in self.tasks:
             self.focus(self.tasks[task_id])
@@ -210,10 +256,6 @@ def list_choices(db):
         ListChoice(*row)
         for row in db.execute("SELECT uuid,name FROM task_lists ORDER BY id")
     ]
-
-
-def load_tasks(db, table):
-    return application.list_tasks(db, table, subtasks=True, statuses=tuple(Status))
 
 
 def run_picker(db, table, *, editing, task_id=None, archive=False):

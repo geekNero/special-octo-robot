@@ -1,4 +1,4 @@
-"""Session-local Kanban edits. Only a successful batch reaches the sync journal."""
+"""Session-local edits. Only a successful batch reaches the sync journal."""
 
 from dataclasses import dataclass, replace
 from math import ceil
@@ -12,7 +12,7 @@ MAX_SECONDS = 300
 
 
 @dataclass(frozen=True)
-class BoardTask(Task):
+class EditableTask(Task):
     """Extra fields for local validation and ordering, outside the CLI JSON model."""
 
     uuid: str
@@ -25,7 +25,7 @@ SELECT = f"""SELECT {application.FIELDS}, t.uuid, t.completed_at
 
 def load_tasks(db, table):
     target = database.list_id(db, table)
-    return [BoardTask.from_row(row) for row in db.execute(SELECT, (target,))]
+    return [EditableTask.from_row(row) for row in db.execute(SELECT, (target,))]
 
 
 def subtree(task, children):
@@ -40,7 +40,7 @@ def subtree(task, children):
 class Action:
     task_id: int
     changes: dict
-    previous: dict[int, BoardTask]
+    previous: dict[int, EditableTask]
     timestamp: int
 
     def apply(self, tasks):
@@ -83,9 +83,9 @@ class Action:
         for key, before in self.previous.items():
             row = db.execute(SELECT + " AND t.id=?", (target, key)).fetchone()
             if row is not None and not cascade:
-                # A concurrent child edit does not affect a single-card edit.
+                # A concurrent child edit does not affect a single-task edit.
                 before = replace(before, subtasks=row["subtasks"])
-            if row is None or BoardTask.from_row(row) != before:
+            if row is None or EditableTask.from_row(row) != before:
                 raise ValueError(
                     "Task changed in another window. Undo the conflicting edit."
                 )
@@ -158,7 +158,7 @@ class History:
             return action.task_id
 
     def commit(self, expected, *, create=None):
-        """Save and read the new board under the same lock. Keep history on failure."""
+        """Save and read the updated tasks under the same lock. Keep history on failure."""
         with database.write(self.db, expected=expected):
             if database.list_uuid(self.db, self.table) != self.list_uuid:
                 raise ValueError("The original list no longer exists.")

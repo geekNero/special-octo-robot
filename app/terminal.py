@@ -58,7 +58,9 @@ Enter    Start → complete → reopen
 
 {EDIT_KEYS}
 
-Changes save immediately.
+u Undo     Ctrl+R Redo     Ctrl+S Save
+Save after 15s idle, 5 minutes of edits or on exit.
+Incoming sync discards unsaved changes.
 Use devcord edit -ar to reopen completed tasks.
 q or Esc    Close the picker"""
 
@@ -364,10 +366,10 @@ class TaskScreen:
                 return "Enter Clear   today, +3, Friday or DD/MM/YYYY"
             try:
                 day = deadline(self.field.text, date.today())
-                return day.strftime("%a, %d %b %Y") + "   Enter Save   Esc Cancel"
+                return day.strftime("%a, %d %b %Y") + "   Enter Apply   Esc Cancel"
             except (ValueError, OverflowError):
                 return "Try tomorrow, +3, Friday or DD/MM/YYYY"
-        return "Enter Save   Esc Cancel" + (
+        return "Enter Apply   Esc Cancel" + (
             "   Ctrl-J New line" if self.popup == "e" else ""
         )
 
@@ -478,6 +480,10 @@ class Picker(TaskScreen):
             ]
         )
         super().__init__(body, self.listing)
+        if self.editing:
+            self.app.pre_run_callables.append(
+                lambda: self.app.create_background_task(self.watch_pending())
+            )
 
     def replacement(self, table):
         return Browser(
@@ -487,6 +493,7 @@ class Picker(TaskScreen):
     def reload(self):
         b = self.browser
         previous = b.current
+        count = len(b.history.pending) if self.editing else 0
         table = database.list_name(self.db, b.list_uuid)
         if table is None:
             searching = self.searching
@@ -497,6 +504,10 @@ class Picker(TaskScreen):
             b.table = table
             b.reload(self.search.text)
         self.notice = "Synced" if table else f"List removed · Showing {b.table}"
+        if count:
+            self.notice += (
+                f" · Discarded {count} unsaved change{'s' if count != 1 else ''}"
+            )
         self.error = ""
         lost_selection = previous and (
             not table or not b.current or b.current.id != previous.id
@@ -541,7 +552,10 @@ class Picker(TaskScreen):
         return task_rows(b, self.width, height)
 
     def context(self):
-        task = self.browser.current
+        if self.editing and not self.searching and not self.error:
+            pending = self.pending_status()
+            if pending:
+                return [("class:accent", fit(" " + pending, self.width))]
         if self.notice:
             return [
                 (
@@ -549,6 +563,28 @@ class Picker(TaskScreen):
                     fit(" " + self.notice, self.width),
                 )
             ]
+        return self.task_context()
+
+    def pending_status(self):
+        h = self.browser.history
+        if h.pending or h.undone:
+            remaining = h.remaining
+            timer = f" · {remaining}s" if remaining is not None else ""
+            hints = []
+            if h.pending:
+                hints.append(f"{len(h.pending)} unsaved{timer}")
+                hints.append("u Undo")
+            if h.undone:
+                hints.append("Ctrl+R Redo")
+            if h.pending:
+                hints.append("Ctrl+S Save")
+            summary = "   ".join(hints)
+            if self.notice:
+                summary += "   " + self.notice
+            return summary
+
+    def task_context(self):
+        task = self.browser.current
         if not task:
             return ""
         parts = [task.status.value, f"P{task.priority}"]
@@ -633,21 +669,61 @@ class Picker(TaskScreen):
             return self.open_field(key, task)
         self.show_popup(key, title, text)
 
+    async def watch_pending(self):
+        # Tick on the input loop, including offline sessions without a listener.
+        while True:
+            await asyncio.sleep(1)
+            self.tick()
+
+    def tick(self):
+        remaining = self.browser.history.remaining
+        if remaining is not None:
+            if remaining == 0:
+                self.flush()
+            self.app.invalidate()
+
     def save(self, **changes):
+        """Accept a field or shortcut into this session's undo history."""
         task = self.browser.current
-        self.browser.update(expected=self.remote, **changes)
+        changed = self.browser.update(**changes)
         if self.popup:
             self.close_popup()
-        result = "Deleted" if "delete" in changes else "Saved"
-        if "status" in changes:
-            result = changes["status"].value
-        self.notice = f"{result}  ·  {changes.get('title', task.title)}"
+        if changed:
+            action = "Deleted" if changes.get("delete") else "Edited"
+            if "status" in changes:
+                action = changes["status"].value
+            self.notice = f"{action} · {changes.get('title', task.title)}"
+
+    def flush(self):
+        b = self.browser
+        history = b.history
+        count = len(history.pending)
+        if not count:
+            history.undone.clear()
+            return True
+        try:
+            saved, _ = history.commit(self.remote)
+        except database.RemoteChange:
+            self.check_sync()
+            return False
+        except (ValueError, OverflowError, sqlite3.Error) as error:
+            # Don't repeatedly try a failing write on every timer tick.
+            history.due = None
+            self.error = self.notice = f"Save failed · {error}"
+            return False
+        self.error = ""
+        self.notice = f"Saved {count} change{'s' if count != 1 else ''}"
+        previous = b.current
+        b.reload(self.search.text, items=saved)
+        if (self.popup in FIELDS or self.popup == "x") and previous != b.current:
+            self.synced_notice("Selection changed. Review the task before editing.")
+        return True
 
     def cancel(self):
         if self.searching and self.editing:
             self.browser.end_search(False)
             self.app.layout.focus_last()
-        else:
+        elif not self.editing or self.flush():
             self.app.exit()
 
     def bindings(self):
@@ -658,6 +734,9 @@ class Picker(TaskScreen):
             kb.add(key, filter=navigating)(self.handle)
         for key in ("left", "right", "<any>"):
             kb.add(key, filter=browsing)(self.handle)
+        if self.editing:
+            for key in ("c-r", "c-s"):
+                kb.add(key, filter=browsing)(self.handle)
         return kb
 
     def press(self, key):
@@ -687,7 +766,15 @@ class Picker(TaskScreen):
             if len(key) == 1 and key.isprintable():
                 self.begin_search(key)
         elif key == "q":
-            self.app.exit()
+            self.cancel()
+        elif key == Keys.ControlS:
+            self.flush()
+        elif key in ("u", Keys.ControlR):
+            redo = key == Keys.ControlR
+            if b.step(redo):
+                self.notice = "Redone" if redo else "Undone"
+            else:
+                self.notice = "Nothing to redo" if redo else "Nothing to undo"
         elif key in ("j", "k"):
             b.move(1 if key == "j" else -1)
         elif key == "?" or task and (key in FIELDS or key == "x"):

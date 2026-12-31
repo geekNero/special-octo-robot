@@ -530,8 +530,13 @@ def edit(ctx, task_id, table, archive, **options):
 
     Use / to search, Space for details and ? for all shortcuts. Enter starts,
     completes or reopens the highlighted task. Use --archive to reopen tasks.
-    Explicit edits apply once to the chosen task or supplied ID. Choose at
-    most one status and one deadline.
+
+    In the editor, use u to undo, Ctrl+R to redo and Ctrl+S to save. Edits
+    save after 15 seconds without changes, after five minutes of continuous
+    editing or on exit. Incoming sync discards unsaved edits.
+
+    Explicit edits such as edit 12 -p 3 or edit -i save immediately. Choose
+    at most one status and one deadline.
     """
     if not any(
         ctx.get_parameter_source(key) == click.core.ParameterSource.COMMANDLINE

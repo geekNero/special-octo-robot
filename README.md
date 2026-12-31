@@ -61,10 +61,10 @@ devices can be online at different times. Each keeps its own selected list.
    `devcord sync status`. Look for `listening`. The listener also starts
    with the next regular task or list command when credentials are saved.
 
-Run `devcord sync` before shutting down to wait for pending uploads. Open
-Kanban, Edit, Add and task pickers refresh when new changes arrive. If
-the task being edited changes, Devcord discards the unsaved field and
-shows a notice.
+Press Ctrl+S in Kanban or Edit before running `devcord sync` to wait for
+pending uploads. Kanban, Edit, Add and task pickers refresh when new changes
+arrive. **Incoming sync discards unsaved edits in Kanban and Edit**, even
+when the remote change affects a different list.
 
 Already using sync? Keep your existing setup. See the
 [setup and recovery guide](https://github.com/geekNero/special-octo-robot/blob/master/docs/email-sync.md) for upgrades, manual sync,
@@ -130,8 +130,7 @@ intercepts Shift+Arrow.
 
 **Incoming sync discards pending board edits.** Save before manually syncing
 or switching devices. Other terminals see changes only after a save. A crash
-can lose unsaved edits. Standalone Add, Edit and direct CLI actions retain
-their existing save behavior.
+can lose unsaved edits. Standalone Add and single actions save immediately.
 
 The add form uses the same shortcuts as `devcord add`, including Tab for
 options and Ctrl-N to create another task. New drafts start pending.
@@ -258,9 +257,17 @@ and your text editor for `-d`.
 
 ### Interactive editing
 
-`devcord edit` keeps the picker open as you work. Each change saves immediately.
-The highlight follows the task when it moves in the list. Completing or deleting
-a task also affects **all its descendants**. Reopening a task only reopens that task.
+`devcord edit` keeps the picker open as you work. Use `devcord edit 12` to
+start on a specific task or `devcord edit -ar` to browse completed tasks.
+Completing or deleting a task affects **all its descendants**, including
+hidden ones. One undo restores the entire tree. Reopening affects only the
+selected task.
+
+The status line counts down to a save after **15 seconds without edits**.
+Search and navigation do not reset the timer. Edit also saves after five
+minutes of continuous editing or when you quit. Each save clears undo and
+redo. **Incoming sync discards unsaved changes.** Press Ctrl+S while
+browsing to save before syncing or switching devices.
 
 | Key | Action |
 |---|---|
@@ -272,16 +279,18 @@ a task also affects **all its descendants**. Reopening a task only reopens that 
 | `i`, `c`, `p` | Set in progress, completed, or pending directly |
 | `n`, `e`, `b` | Edit title, description, or label |
 | `d` | Preview and set a deadline, or leave blank to clear it |
-| `r` then `0`–`5` | Set priority immediately |
+| `r` then `0`–`5` | Set priority |
 | `t` | Add or subtract minutes |
 | `x` | Review deletion and confirm with `y` or cancel with `n` |
+| `u` / Ctrl+R | Undo / redo an edit since the last save |
+| Ctrl+S | Save all pending edits |
 | `?` | Show shortcuts |
 | Esc | Cancel the current input, close a popup, or leave the picker |
 | `q` | Quit while browsing |
 
 In search, use ↑ ↓ to highlight a result. Enter focuses it without changing
 its status. Esc restores your previous position. While typing in a popup,
-press Enter to save, Esc to cancel, or Ctrl-J for a new line in a description.
+press Enter to apply, Esc to cancel, or Ctrl-J for a new line in a description.
 Ctrl-U clears the text before the cursor on the current line.
 
 The deadline popup accepts the usual dates and offsets plus `today`, `tomorrow`
@@ -291,7 +300,7 @@ that weekday.
 ### Single actions and scripts
 
 Commands such as `devcord edit -p 3`, `devcord task -d`, `devcord edit -i` and
-`devcord add "Child" -st` still let you pick once and exit. Type a title to
+`devcord add "Child" -st` let you pick once, save immediately and exit. Type a title to
 search, press Enter to select, or Esc to cancel. Use `-ar` with `edit` or
 `task` to pick from completed tasks.
 
