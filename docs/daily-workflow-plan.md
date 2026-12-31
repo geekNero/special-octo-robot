@@ -1,8 +1,8 @@
 # Devcord implementation plan · Undo, Plan, Focus and Statistics
 
-**Status — Phase 1 complete.** Kanban is ready for user testing. Edit and
-standalone CLI mutations still save immediately. Keep later phases separate
-and update this checklist as each lands.
+**Status — Phase 2 complete.** Interactive Edit and Kanban share undo,
+redo and deferred saves. Single-action commands still save immediately.
+Phase 3, rolling seven-day activity, is next.
 
 **Starting point** — `feature/daily-workflow` from
 [`master` at 872521d](https://github.com/geekNero/special-octo-robot/commit/872521d5d83948b21442ec9d4f09853772d74ad1)
@@ -14,7 +14,7 @@ and update this checklist as each lands.
 | Step | Deliverable | Checkpoint before moving on |
 | --- | --- | --- |
 | [x] 1 | Kanban undo, redo and deferred saves | Verify real key sequences, cascades, responsiveness and sync races |
-| [ ] 2 | Reuse the same editing session in Edit | Verify nested tasks, archive, search and immediate CLI actions |
+| [x] 2 | Reuse the same editing session in Edit | Verify nested tasks, archive, search and immediate CLI actions |
 | [ ] 3 | Rolling seven-day activity | Verify upgrade, local recording, incoming events and expiry |
 | [ ] 4 | Daily Plan across lists | Verify selection, switching days and compatibility with existing sync |
 | [ ] 5 | Focus from today's plan | Verify timing, description editing and interruption handling |
@@ -47,11 +47,6 @@ and reapplies it. There is no second task snapshot. A new edit clears redo.
   the final save. Median of seven runs after warm-up, excluding screen rendering,
   was 133 ms before and 12 ms after at 150 tasks, and 352 ms before and 50 ms
   after at 1,500 tasks. These figures are specific to the test machine.
-
-For Phase 2, share session behavior without changing the single-action picker.
-The board includes every status, but the editor filters tasks. Preserve hidden
-descendants when completing or deleting a tree and restore the right filtered
-selection on undo.
 
 ### Option A — one action with the previous state of affected tasks
 
@@ -142,15 +137,25 @@ board of about 150 tasks and a larger board before claiming a speedup.
 
 ## 2. Extend the session to Edit
 
-Reuse the Kanban implementation through `app/terminal.py` and `app/picker.py`.
-Cover bare Edit, editing a specific task interactively and the completed
-archive. Reopening a parent leaves its descendants unchanged. Verify search
-and selection after an undo moves a task back into a filtered view.
+### Implementation record
 
-Keep single-action pickers, direct CLI edits, time adjustments and standalone
-creation immediate. Preserve `task`, `tasks`, `-id`, `-tm` and integer
-`time_spent` in JSON. Keep human views free of numeric IDs. Update shortcut
-help and remove “Changes save immediately” only on affected screens.
+[Phase 2 code](https://github.com/geekNero/special-octo-robot/commit/be2fda22ef0ef0b418ebd1147da095b2af6af399)
+moves the shared key bindings, timer, save and sync handling into `Picker`
+in `app/terminal.py`. Each interactive session has its own `History`.
+`Browser` in `app/picker.py` keeps all tasks for validation, progress and
+subtree edits, then builds the visible rows for open tasks or the archive.
+
+- `devcord edit`, `devcord edit ID` and `devcord edit -ar` share the save
+  rules above. Undo restores the affected task and its level. Reopening a
+  parent leaves its descendants unchanged.
+- Single-action pickers, explicit edits such as `devcord edit ID -tm 5`
+  and standalone Add still save immediately. The CLI and JSON formats,
+  database schema and sync protocol are unchanged.
+- All 214 tests passed against both the working tree and the installed wheel.
+  The Linux terminal check confirmed that edits stay pending until save
+  and that undo, redo and Ctrl+S work with Edit still open. The SQL trace
+  for ten local edits showed one commit and one reload at save in each
+  screen. Incoming changes were tested with simulated peer operations.
 
 ## 3. Seven calendar days of activity
 
