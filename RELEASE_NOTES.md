@@ -1,5 +1,9 @@
 # Unreleased
 
+- `devcord stats` shows seven days of time bars and completion counts,
+  weekly totals and time by list. Select a day with ↑ or ↓ and press
+  Enter to review individual tasks. Esc returns to the week. Deleted
+  tasks still count until their activity expires.
 - Start `devcord focus` or press `F` in Plan to time an unfinished task
   selected for today. Space pauses, Tab edits the task description,
   `s` switches tasks and `c` completes the task and its subtasks. Focus

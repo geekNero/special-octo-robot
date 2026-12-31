@@ -214,6 +214,18 @@ device sees selection events after its starting snapshot. To share a
 missing selection again, remove and re-add it on the original device,
 then save and sync.
 
+## Statistics
+
+`devcord stats` reads the last seven local calendar days across all lists.
+The screen refreshes when another terminal saves work or a sync applies
+changes. Viewing a day does not create events or change today's plan.
+
+Each device builds its own history from saved changes and accepted events.
+Snapshots omit daily activity, so devices can agree on lifetime totals
+while showing different daily totals. Time zone differences can also put
+the same event on different dates. Deleting a task or list preserves its
+contribution to Statistics until the local seven-day window expires.
+
 ## Conflicts and retries
 
 Every local edit and its queued operations commit together. The combination

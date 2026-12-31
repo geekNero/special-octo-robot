@@ -471,3 +471,27 @@ def test_focus_review_required_when_highlighted_task_disappears(db, devices):
     assert ui.choosing and ui.timer is None
     ui.press(Keys.Enter)
     assert ui.task.title == "Second"
+
+
+def test_stats_follows_task_across_sync_reordering_and_deletion(db, devices):
+    from app.stats import Stats
+
+    peer, listener = devices
+    application.edit_task(peer, "tasks", 1, minutes=15)
+    receive(devices)
+    ui = Stats(db)
+    ui.press(Keys.Enter)
+    application.edit_task(peer, "tasks", 2, minutes=20, status=Status.DONE)
+    receive(devices)
+    receive(devices)
+    ui.check_sync()
+    assert (ui.week.minutes, ui.week.completed) == (35, 1)
+    assert ui.day.entries[ui.task_index].title == "First"
+    application.edit_task(peer, "tasks", 1, delete=True)
+    receive(devices)
+    ui.check_sync()
+    assert ui.day.entries[ui.task_index].title is None and ui.day.minutes == 35
+    assert not sync.pending(db)
+    application.edit_task(listener, "tasks", 2, minutes=1)
+    ui.check_sync()
+    assert ui.day.minutes == 36

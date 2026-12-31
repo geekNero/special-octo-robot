@@ -597,6 +597,22 @@ def focus():
 
 
 @cli.command()
+def stats():
+    """Explore time and completions for the last seven local days.
+
+    Use Up and Down to select a day. Enter shows its read-only task
+    breakdown. Esc returns to the week and q exits. Use Page Up and
+    Page Down to scroll through lists. Only saved activity counts.
+    """
+    from app.picker import require_terminal
+
+    require_terminal("use devcord list --json for task totals")
+    from app.stats import Stats
+
+    Stats(connection()).run()
+
+
+@cli.command()
 @target_option
 def kanban(table):
     """Open an interactive board for the current or specified list.

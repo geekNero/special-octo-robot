@@ -31,6 +31,7 @@ devcord add "Run tests" --subtask
 devcord list --subtasks
 devcord plan
 devcord focus
+devcord stats
 devcord kanban
 devcord edit
 devcord edit -i
@@ -142,11 +143,30 @@ Already using sync? Keep your existing setup. See the
 [setup and recovery guide](https://github.com/geekNero/special-octo-robot/blob/master/docs/email-sync.md) for upgrades, manual sync,
 credential storage and troubleshooting.
 
-## Seven-day activity history
+## Seven-day statistics
 
-Devcord now records time adjustments and completions locally for today and
-the previous six calendar days. Tracking starts after the upgrade. Existing
-task totals stay intact. The history has no separate CLI view yet.
+Run `devcord stats` to review today and the six preceding local dates
+across all lists. Each row pairs a time bar with the number of tasks
+completed that day. The longest positive day fills the bar. Zero and
+negative totals leave it empty. The summary shows total time and
+completions for all seven days. **Time by list** appears beside the chart
+on wide screens and below it on narrow screens.
+
+| Key | Action |
+|---|---|
+| ↑ / ↓ | Select a day or move through its tasks |
+| Enter | Open the selected day's read-only breakdown |
+| Page Up / Page Down | Scroll through lists or a long day of tasks |
+| Esc | Return to the week or close the overview |
+| `q` | Quit Statistics |
+
+The day view shows tasks with a completion or a nonzero time total for
+that date. A check mark means the task was completed that day, even if
+you reopened it later. A dash means no completion was recorded that day.
+Adding a task to Plan alone leaves it out of Statistics.
+
+History starts when you upgrade. Existing lifetime totals stay intact.
+Only saved changes count.
 
 - Each task counts once per day, including subtasks completed with a parent.
   Reopening clears the completion for that day only.
@@ -154,7 +174,8 @@ task totals stay intact. The history has no separate CLI view yet.
   today's activity and the lifetime total. Today's minutes can be negative.
 - In Plan, Kanban and Edit, the action time determines the day, even when you save
   after midnight. Undoing an unsaved change leaves no activity.
-- Deleting a task or list leaves its contributions until they expire.
+- Renamed tasks and lists use their current names. Deleting a task or
+  list leaves its contributions under **Deleted tasks** until they expire.
   Each device expires old activity locally. Gmail snapshots omit this history,
   so a newly joined device can have less activity than the original.
 
