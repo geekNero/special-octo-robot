@@ -345,3 +345,35 @@ def test_autosaves_without_keypress_or_listener(db, monkeypatch, screen):
             pipe.send_text("i")
             assert ui.run() == "saved"
         assert application.get_task(db, 1, 1).status == Status.ACTIVE
+
+
+def test_plan_remote_changes_refresh_cross_list_picker(db, devices):
+    from app.plan import Plan, PlanBrowser
+
+    peer, _ = devices
+    ui = Plan(PlanBrowser(db))
+    ui.press("a")
+    ui.search.text = "experiment"
+    ui.press(Keys.Enter)
+    assert ui.browser.current.table_name == "Lab"
+    ui.press("a")
+    ui.search.text = "fi"
+    assert ui.browser.current.title == "First"
+    application.edit_task(peer, "tasks", 1, delete=True)
+    application.add_task(peer, "Lab", "Finally")
+    receive(devices)
+    assert ui.check_sync()
+    assert ui.popup == "sync" and ui.browser.adding
+    assert "Discarded 1 unsaved change" in ui.notice
+    ui.press(Keys.Enter)
+    assert ui.search.text == "fi" and ui.browser.current.title == "Finally"
+    assert not ui.browser.history.pending
+    ui.press(Keys.Enter)
+    assert ui.flush()
+    assert [op["payload"] for op in sync.pending(db)] == [
+        {"minutes": 0, "plan_selected": True}
+    ]
+    database.change_list(peer, "delete", "Lab")
+    receive(devices)
+    assert ui.check_sync() and not ui.browser.rows
+    assert database.current_list(db) == "tasks"

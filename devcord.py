@@ -531,6 +531,7 @@ def edit(ctx, task_id, table, archive, **options):
     Use / to search, Space for details and ? for all shortcuts. Enter starts,
     completes or reopens the highlighted task. Use --archive to reopen tasks.
 
+    Press T to add or remove the task from today's plan.
     In the editor, use u to undo, Ctrl+R to redo and Ctrl+S to save. Edits
     save after 15 seconds without changes, after five minutes of continuous
     editing or on exit. Incoming sync discards unsaved edits.
@@ -550,12 +551,35 @@ def edit(ctx, task_id, table, archive, **options):
 
 
 @cli.command()
+def plan():
+    """Plan today across all task lists.
+
+    Press a to find open tasks by title, list or parent. Enter adds the
+    highlighted task. T removes it from today's plan without deleting it.
+    Use / to search this view, Space for details and ? for shortcuts.
+
+    Use u to undo, Ctrl+R to redo and Ctrl+S to save. The plan starts fresh
+    each local day. Incoming sync discards unsaved changes.
+    """
+    from app.picker import require_terminal
+
+    require_terminal("use devcord list --json to read tasks")
+    from app.plan import Plan, PlanBrowser
+
+    db = connection()
+    with database.read(db):
+        screen = Plan(PlanBrowser(db))
+    screen.run()
+
+
+@cli.command()
 @target_option
 def kanban(table):
     """Open an interactive board for the current or specified list.
 
     Navigate with arrows. Shift+Left/Right or H/L moves a card. Use a to
     add, s for subtasks, Tab to switch lists, / to search and ? for shortcuts.
+    Press T to add or remove a card from today's plan.
     At the top level, v toggles between recent completions and the full archive.
 
     Use u to undo, Ctrl+R to redo and Ctrl+S to save. Edits save after

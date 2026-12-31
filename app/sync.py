@@ -243,6 +243,19 @@ def apply(db, op):
         create_task(db, entity, data)
         activity.record(db, entity, timestamp, status=data["status"])
         return
+    if kind == "task.time_adjust" and "plan_selected" in data:
+        if (
+            type(data["plan_selected"]) is not bool
+            or type(data["minutes"]) is not int
+            or data["minutes"] != 0
+        ):
+            raise ValueError("Invalid plan selection.")
+        # A concurrent deletion wins without blocking later operations.
+        if db.execute("SELECT 1 FROM tasks WHERE uuid=?", (entity,)).fetchone():
+            activity.apply_selection(
+                db, entity, date.fromtimestamp(timestamp), data["plan_selected"], op
+            )
+        return
     task = lookup(db, "tasks", entity)
     if kind in ("task.update", "task.status"):
         change_fields(db, task, op, timestamp)

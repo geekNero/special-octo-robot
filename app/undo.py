@@ -1,10 +1,11 @@
 """Session-local edits. Only a successful batch reaches the sync journal."""
 
 from dataclasses import dataclass, replace
+from datetime import date
 from math import ceil
 from time import monotonic, time_ns
 
-from . import application, database
+from . import activity, application, database
 from .models import Status, Task
 
 IDLE_SECONDS = 15
@@ -15,17 +16,41 @@ MAX_SECONDS = 300
 class EditableTask(Task):
     """Extra fields for local validation and ordering, outside the CLI JSON model."""
 
+    id: int | str
+    parent_id: int | str | None
     uuid: str
     completed_at: int | None
+    table_name: str
+    local_id: int
+    selected: bool = False
+
+    @classmethod
+    def read(cls, row, across_lists, selected=False):
+        data = dict(row)
+        data["local_id"] = data["id"]
+        parent_uuid = data.pop("parent_uuid")
+        if across_lists:
+            # Browser keys must be unique across lists, including parent links.
+            data.update(id=data["uuid"], parent_id=parent_uuid)
+        return cls.from_row({**data, "selected": selected})
 
 
-SELECT = f"""SELECT {application.FIELDS}, t.uuid, t.completed_at
-             FROM tasks t WHERE t.list_id=?"""
+ALL_TASKS = f"""SELECT {application.FIELDS}, t.uuid, t.completed_at,
+                l.name AS table_name, p.uuid AS parent_uuid
+             FROM tasks t JOIN task_lists l ON l.id=t.list_id
+             LEFT JOIN tasks p ON p.list_id=t.list_id AND p.id=t.parent_id"""
+SELECT = ALL_TASKS + " WHERE t.list_id=?"
 
 
 def load_tasks(db, table):
-    target = database.list_id(db, table)
-    return [EditableTask.from_row(row) for row in db.execute(SELECT, (target,))]
+    selected = activity.selected_tasks(db, date.today())
+    if table is None:
+        rows = db.execute(ALL_TASKS)
+    else:
+        rows = db.execute(SELECT, (database.list_id(db, table),))
+    return [
+        EditableTask.read(row, table is None, row["uuid"] in selected) for row in rows
+    ]
 
 
 def subtree(task, children):
@@ -38,9 +63,9 @@ def subtree(task, children):
 
 @dataclass
 class Action:
-    task_id: int
+    task_id: int | str
     changes: dict
-    previous: dict[int, EditableTask]
+    previous: dict[int | str, EditableTask]
     timestamp: int
 
     def apply(self, tasks):
@@ -75,23 +100,39 @@ class Action:
         return changed
 
     def persist(self, db, table, target):
+        task = self.previous[self.task_id]
+        across_lists = table is None
+        if across_lists:
+            table = task.table_name
+            target = database.list_id(db, table)
         # Under BEGIN IMMEDIATE, validate against the state *after* preceding
         # actions. Direct child counts also catch newly added descendants.
         cascade = (
             self.changes.get("delete") or self.changes.get("status") == Status.DONE
         )
-        for key, before in self.previous.items():
-            row = db.execute(SELECT + " AND t.id=?", (target, key)).fetchone()
+        for before in self.previous.values():
+            row = db.execute(
+                SELECT + " AND t.id=?", (target, before.local_id)
+            ).fetchone()
             if row is not None and not cascade:
                 # A concurrent child edit does not affect a single-task edit.
                 before = replace(before, subtasks=row["subtasks"])
-            if row is None or EditableTask.from_row(row) != before:
+            # Selection is validated separately for its original action day.
+            if (
+                row is None
+                or EditableTask.read(row, across_lists, before.selected) != before
+            ):
                 raise ValueError(
                     "Task changed in another window. Undo the conflicting edit."
                 )
-        application.edit_task_in_transaction(
-            db, table, self.task_id, action_ns=self.timestamp, **self.changes
-        )
+        if "selected" in self.changes:
+            activity.set_selected(
+                db, task.uuid, self.changes["selected"], self.timestamp
+            )
+        else:
+            application.edit_task_in_transaction(
+                db, table, task.local_id, action_ns=self.timestamp, **self.changes
+            )
 
 
 class History:
@@ -126,7 +167,10 @@ class History:
             if not title.strip():
                 raise ValueError("Title cannot be blank.")
             if any(
-                t.id != task.id and t.status != Status.DONE and t.title == title
+                t.table_name == task.table_name
+                and t.id != task.id
+                and t.status != Status.DONE
+                and t.title == title
                 for t in children[task.parent_id]
             ):
                 raise ValueError("Task with same name already exists on this level.")
@@ -160,9 +204,11 @@ class History:
     def commit(self, expected, *, create=None):
         """Save and read the updated tasks under the same lock. Keep history on failure."""
         with database.write(self.db, expected=expected):
-            if database.list_uuid(self.db, self.table) != self.list_uuid:
-                raise ValueError("The original list no longer exists.")
-            target = database.list_id(self.db, self.table)
+            target = None
+            if self.table is not None:
+                if database.list_uuid(self.db, self.table) != self.list_uuid:
+                    raise ValueError("The original list no longer exists.")
+                target = database.list_id(self.db, self.table)
             for action in self.pending:
                 action.persist(self.db, self.table, target)
             task_id = create() if create else None

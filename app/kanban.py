@@ -299,8 +299,14 @@ class Kanban(Picker):
         if self.searching:
             return super().task_context()
         if b.current:
+            planned = (
+                "Planned today  ·  "
+                if b.current.selected and b.day == date.today()
+                else ""
+            )
             return fit(
-                f" {b.index + 1}/{len(b.rows)}  ·  {b.current.title}", self.width
+                f" {b.index + 1}/{len(b.rows)}  ·  {planned}{b.current.title}",
+                self.width,
             )
         return fit(" No cards here. Press a to add a task.", self.width)
 

@@ -44,6 +44,7 @@ def restore(db, snapshot):
     if selected not in names:
         selected = names[0]
     db.execute("DELETE FROM daily_activity")
+    db.execute("DELETE FROM sync_metadata WHERE key GLOB 'plan:*'")
     db.execute("DELETE FROM task_lists")
     for item in lists:
         UUID(item["uuid"])

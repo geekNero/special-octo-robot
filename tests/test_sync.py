@@ -2,13 +2,14 @@
 
 import json
 import sqlite3
+import time
 from contextlib import closing
-from datetime import date
+from datetime import date, datetime, timedelta
 from uuid import UUID
 
 import pytest
 
-from app import application, database, journal, sync
+from app import activity, application, database, journal, mail_sync, snapshots, sync
 from app.config import data_paths
 from app.migrations import SCHEMA
 from app.models import Status
@@ -274,3 +275,75 @@ def test_ties_converge_independent_of_delivery_order(db, peer, monkeypatch):
     deliver(db, peer)
     deliver(peer, db)
     assert database.current_list(db) == database.current_list(peer)
+
+
+def test_membership_sync_roundtrip_and_expiry(db, peer, monkeypatch):
+
+    today = date.today()
+    application.add_task(db, "tasks", "First")
+    application.edit_task(db, "tasks", 1, minutes=25)
+    entity = deliver(db, peer)[0]["entity_uuid"]
+    stamp = int(datetime.combine(today, datetime.min.time()).timestamp()) * 10**9
+    with database.write(db):
+        activity.set_selected(db, entity, True, stamp + 1)
+    batch = deliver(db, peer)
+    assert len(batch) == 1
+    assert batch[0]["payload"] == {"minutes": 0, "plan_selected": True}
+    for conn in (db, peer):
+        assert activity.selected_tasks(conn, today) == {entity}
+        assert application.get_task(conn, 1, 1).time_spent == 25
+        assert tuple(
+            conn.execute("SELECT selected,time_spent FROM daily_activity").fetchone()
+        ) == (1, 25)
+    snapshot = mail_sync.snapshot(db)
+    assert not any(key.startswith("plan:") for key in snapshot["data"]["clocks"])
+    assert "selected" not in snapshot["data"]["lists"][0]["tasks"][0]
+    snapshots.verify(snapshot)
+    with database.write(peer):
+        activity.set_selected(peer, entity, False, stamp + 2)
+    deliver(peer, db)
+    assert not activity.selected_tasks(db, today)
+
+    class Later(date):
+        @classmethod
+        def today(cls):
+            return today + timedelta(days=7)
+
+    monkeypatch.setattr(activity, "date", Later)
+    activity.rollover(db, today)
+    assert not db.execute(
+        "SELECT key FROM sync_metadata WHERE key GLOB 'plan:*'"
+    ).fetchone()
+    assert not sync.pending(db)
+
+
+def test_membership_converges_for_stale_concurrent_toggles(db, peer):
+
+    application.add_task(db, "tasks", "Shared")
+    entity = deliver(db, peer)[0]["entity_uuid"]
+    now = time.time_ns()
+    with database.write(db):
+        activity.set_selected(db, entity, True, now)
+    with database.write(peer):
+        activity.set_selected(peer, entity, True, now)
+        activity.set_selected(peer, entity, False, now + 10)
+    deliver(peer, db)
+    deliver(db, peer)
+    assert not activity.selected_tasks(db, date.today())
+    assert not activity.selected_tasks(peer, date.today())
+
+
+def test_late_selection_cannot_resurrect_task_or_block_later_edits(db, peer):
+
+    application.add_task(db, "tasks", "Old")
+    application.add_task(db, "tasks", "Keep")
+    entity = deliver(db, peer)[0]["entity_uuid"]
+    with database.write(db):
+        activity.set_selected(db, entity, True, time.time_ns())
+    application.edit_task(db, "tasks", 2, title="New")
+    application.edit_task(peer, "tasks", 1, delete=True)
+    deliver(db, peer)
+    assert not activity.selected_tasks(peer, date.today())
+    assert application.get_task(peer, 1, 2).title == "New"
+    deliver(peer, db)
+    assert not db.execute("SELECT 1 FROM tasks WHERE uuid=?", (entity,)).fetchone()

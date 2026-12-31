@@ -29,6 +29,7 @@ devcord add "Prepare release" --today -p 4 --label work
 devcord list
 devcord add "Run tests" --subtask
 devcord list --subtasks
+devcord plan
 devcord kanban
 devcord edit
 devcord edit -i
@@ -43,6 +44,36 @@ and press Enter, or press Tab to choose options before creating the task.
 Run `devcord edit` to browse open tasks. Highlight a task and press Space to
 inspect it, Enter to start it, or `?` to see the shortcuts. Use
 `devcord edit --archive` to find a completed task and press Enter to reopen it.
+
+## Daily Plan
+
+Run `devcord plan` to choose work across all lists. Press `a`, type part
+of a task title, list name or parent path, then press Enter to add it.
+Use ↑ and ↓ to choose between matches. The picker includes open subtasks.
+Adding a task leaves its deadline and the active list alone.
+
+- **Today** contains your selected open tasks. Start a new day with an
+  empty selection. You can always find unfinished work again with `a`.
+- **Due today** suggests other open tasks with today's deadline. Press
+  `T` to move one into Today. Removing it returns it to the suggestions.
+- **Completed today** shows tasks finished today across all lists. Press
+  Enter to reopen one. Each task appears in just one section.
+
+| Key | Action |
+|---|---|
+| `a` | Search all lists for an open task to add |
+| `T` | Toggle today's selection in Plan, Edit or Kanban |
+| `/` | Search the tasks currently shown in Plan |
+| Space | View details, including the list and full task path |
+| Enter | Start, complete or reopen the highlighted task |
+| `n` `d` `e` `r` `b` `t` | Edit title, deadline, description, priority, label or minutes |
+| `u` / Ctrl+R / Ctrl+S | Undo, redo or save |
+| `?` / Esc / `q` | Show shortcuts, cancel input or quit |
+
+**Use T to remove a task from the plan.** The `x` shortcut deletes the
+task and its subtasks after confirmation. Plan shares Edit's 15-second
+idle save, five-minute maximum and save on exit. At local midnight an
+open Plan saves accepted changes against their original day and refreshes.
 
 ## Optional Gmail sync
 
@@ -64,10 +95,14 @@ devices can be online at different times. Each keeps its own selected list.
    `devcord sync status`. Look for `listening`. The listener also starts
    with the next regular task or list command when credentials are saved.
 
-Press Ctrl+S in Kanban or Edit before running `devcord sync` to wait for
-pending uploads. Kanban, Edit, Add and task pickers refresh when new changes
-arrive. **Incoming sync discards unsaved edits in Kanban and Edit**, even
+Press Ctrl+S in Plan, Kanban or Edit before running `devcord sync` to wait for
+pending uploads. Plan, Kanban, Edit, Add and task pickers refresh when new changes
+arrive. **Incoming sync discards unsaved edits in Plan, Kanban and Edit**, even
 when the remote change affects a different list.
+
+Upgrade both devices to share plan selections. Selections travel as saved
+changes and are excluded from snapshots. A newly joined device can miss
+selections made before its starting snapshot.
 
 Already using sync? Keep your existing setup. See the
 [setup and recovery guide](https://github.com/geekNero/special-octo-robot/blob/master/docs/email-sync.md) for upgrades, manual sync,
@@ -83,7 +118,7 @@ task totals stay intact. The history has no separate CLI view yet.
   Reopening clears the completion for that day only.
 - A correction such as `devcord edit 12 -tm -5` subtracts five minutes from
   today's activity and the lifetime total. Today's minutes can be negative.
-- In Kanban and Edit, the action time determines the day, even when you save
+- In Plan, Kanban and Edit, the action time determines the day, even when you save
   after midnight. Undoing an unsaved change leaves no activity.
 - Deleting a task or list leaves its contributions until they expire.
   Each device expires old activity locally. Gmail snapshots omit this history,
@@ -126,6 +161,7 @@ Press `v` to see the entire archive. Subtask boards always show all completions.
 | `p` `i` `c` | Set pending, in progress or completed directly |
 | `s` / Backspace | Open a card's subtasks or return to its parent board |
 | `a` / `A` | Open the add form at this level or under the selected card |
+| `T` | Add to or remove from today’s plan |
 | Tab | Search and switch lists for this board only |
 | `/` | Search across the visible columns at this level. Enter focuses a match |
 | Space | View task details |
@@ -300,6 +336,7 @@ browsing to save before syncing or switching devices.
 | `d` | Preview and set a deadline, or leave blank to clear it |
 | `r` then `0`–`5` | Set priority |
 | `t` | Add or subtract minutes |
+| `T` | Add to or remove from today’s plan |
 | `x` | Review deletion and confirm with `y` or cancel with `n` |
 | `u` / Ctrl+R | Undo / redo an edit since the last save |
 | Ctrl+S | Save all pending edits |

@@ -73,7 +73,11 @@ class Browser:
     def __init__(self, tasks, table, *, db=None, task_id=None, archive=False):
         self.table = table
         self.db = db
-        self.list_uuid = database.list_uuid(db, table) if db is not None else None
+        self.list_uuid = (
+            database.list_uuid(db, table)
+            if db is not None and table is not None
+            else None
+        )
         self.archive = archive
         self.parent = None
         self.index = 0
@@ -85,6 +89,7 @@ class Browser:
             self.focus(self.tasks[task_id])
 
     def _load(self, tasks):
+        self.day = date.today()
         self.all = {t.id: t for t in tasks}
         if self.db is None:
             self.progress = {}
@@ -116,7 +121,14 @@ class Browser:
                     if task.completed_at is not None
                     else None
                 )
-            return task.status.value, day is None, day, -task.priority, task.id
+            return (
+                task.status.value,
+                day is None,
+                day,
+                -task.priority,
+                task.table_name,
+                task.local_id,
+            )
 
         return sorted(self.all.values(), key=order)
 
@@ -167,6 +179,9 @@ class Browser:
     def searchable(self):
         return self.tasks.values()
 
+    def search_text(self, task):
+        return task.title
+
     def search(self, query):
         if self.matches is None:
             self.previous = self.index
@@ -174,7 +189,7 @@ class Browser:
         self.results = []
         query = query.strip().lower()
         for task in self.searchable():
-            positions = match(task.title, query)
+            positions = match(self.search_text(task), query)
             if positions is not None:
                 self.matches[task.id] = positions
                 self.results.append(task)
@@ -218,7 +233,9 @@ class Browser:
         return sum(1 for _ in subtree(self.current, self.all_children)) - 1
 
     def update(self, **changes):
-        task = self.current
+        return self.edit(self.current, **changes)
+
+    def edit(self, task, **changes):
         if self.history.edit(task, self.all, self.all_children, changes):
             self._index()
             self._position(task.id)
@@ -227,7 +244,9 @@ class Browser:
 
     def step(self, redo=False):
         if redo and self.history.undone:
-            self.focus(self.tasks[self.history.undone[-1].task_id])
+            target = self.history.undone[-1].task_id
+            if target in self.tasks:
+                self.focus(self.tasks[target])
         key = self.history.redo(self.all) if redo else self.history.undo(self.all)
         if key is not None:
             self._index()

@@ -1,19 +1,24 @@
 # Unreleased
 
+- `devcord plan` brings together selected work, other tasks due today and
+  today's completions across all lists. Press `a` to find open tasks or
+  subtasks. Press `T` in Plan, Edit or Kanban to toggle a selection.
+  Selections start fresh each local day and leave deadlines unchanged.
+- Saved selections sync between upgraded devices. Snapshots omit them, so
+  a new device can miss selections from before its starting snapshot.
 - Devcord records seven local calendar days of task completions and signed
   time adjustments. Only saved changes count. Tracking starts at upgrade
-  and preserves existing lifetime totals. The planning and statistics
-  screens are still to come.
+  and preserves existing lifetime totals.
 - The first database command creates a verified backup before upgrading
   existing databases to schema 3. Close open screens and stop a running
   sync listener before upgrading. Restart it afterward. Earlier releases
   cannot open schema 3.
 - Sync uses existing task events for activity. Gmail snapshots exclude
   daily history, so a newly joined device can have incomplete daily totals.
-- Kanban and interactive Edit support undo (`u`), redo (Ctrl+R) and manual
+- Plan, Kanban and interactive Edit support undo (`u`), redo (Ctrl+R) and manual
   save (Ctrl+S). One undo restores an entire deleted or completed subtree,
   including hidden tasks. Undo also works in the completed archive.
-- Both screens save after 15 seconds without edits, after five minutes of
+- All three screens save after 15 seconds without edits, after five minutes of
   continuous editing or on exit. Creating a task or switching lists in
   Kanban also saves. Each save clears undo and redo.
 - Incoming sync discards unsaved edits. Other commands and devices see

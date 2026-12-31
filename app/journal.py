@@ -93,21 +93,19 @@ def record(db, kind, entity_uuid, *, action_ns=None, **payload):
     sequence = db.execute(
         "SELECT value FROM sync_metadata WHERE key=?", (key,)
     ).fetchone()[0]
-    store(
-        db,
-        dict(
-            device_id=device,
-            sequence=int(sequence),
-            kind=kind,
-            entity_uuid=entity_uuid,
-            payload=payload,
-            created_at=max(
-                time.time_ns() if action_ns is None else action_ns,
-                int(metadata(db, "clock", "0")) + 1,
-            ),
+    operation = dict(
+        device_id=device,
+        sequence=int(sequence),
+        kind=kind,
+        entity_uuid=entity_uuid,
+        payload=payload,
+        created_at=max(
+            time.time_ns() if action_ns is None else action_ns,
+            int(metadata(db, "clock", "0")) + 1,
         ),
-        "pending",
     )
+    store(db, operation, "pending")
+    return operation
 
 
 def created_task(db, target, task_id, *, action_ns):

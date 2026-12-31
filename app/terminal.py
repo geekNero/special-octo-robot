@@ -49,6 +49,7 @@ e    Edit description
 r    Set priority (0–5)
 b    Set label
 t    Add minutes (negative to subtract)
+T    Add to / remove from today's plan
 x    Delete with confirmation"""
 HELP = f"""↑ ↓  or  k j    Move between tasks
 ← →  or  h l    Parent / subtasks
@@ -495,24 +496,23 @@ class Picker(TaskScreen):
         b = self.browser
         previous = b.current
         count = len(b.history.pending) if self.editing else 0
-        table = database.list_name(self.db, b.list_uuid)
-        if table is None:
+        table = database.list_name(self.db, b.list_uuid) if b.list_uuid else None
+        if b.list_uuid and table is None:
             searching = self.searching
             self.browser = b = self.replacement(database.current_list(self.db))
             if searching:
                 b.search(self.search.text)
+            self.notice = f"List removed · Showing {b.table}"
         else:
             b.table = table
             b.reload(self.search.text)
-        self.notice = "Synced" if table else f"List removed · Showing {b.table}"
+            self.notice = "Synced"
         if count:
             self.notice += (
                 f" · Discarded {count} unsaved change{'s' if count != 1 else ''}"
             )
         self.error = ""
-        lost_selection = previous and (
-            not table or not b.current or b.current.id != previous.id
-        )
+        lost_selection = previous and (not b.current or b.current.uuid != previous.uuid)
         if self.popup == "add":
             self.form.reload()
         elif self.popup == "L":
@@ -589,6 +589,8 @@ class Picker(TaskScreen):
         if not task:
             return ""
         parts = [task.status.value, f"P{task.priority}"]
+        if self.editing and task.selected and self.browser.day == date.today():
+            parts.insert(0, "Planned today")
         if task.label:
             parts.append("#" + task.label)
         if task.deadline:
@@ -695,6 +697,32 @@ class Picker(TaskScreen):
                 action = changes["status"].value
             self.notice = f"{action} · {changes.get('title', task.title)}"
 
+    def refresh_day(self):
+        """Finish yesterday's actions on their original day before reloading."""
+        b = self.browser
+        if b.history.pending and not self.flush():
+            return False
+        if b.day != date.today():
+            with database.read(self.db):
+                b.reload(self.search.text)
+        return True
+
+    def toggle_plan(self, task):
+        b = self.browser
+        if b.day != date.today():
+            if not self.refresh_day():
+                return
+            if not b.current or b.current.uuid != task.uuid:
+                self.notice = "Selection changed. Review today's tasks."
+                return
+            task = b.current
+        if task.status == Status.DONE and not task.selected:
+            self.notice = "Reopen the task before adding it to today."
+            return
+        self.browser.edit(task, selected=not task.selected)
+        action = "Removed from today" if task.selected else "Added to today"
+        self.notice = f"{action} · {task.title}"
+
     def flush(self):
         b = self.browser
         history = b.history
@@ -768,6 +796,8 @@ class Picker(TaskScreen):
                 self.begin_search(key)
         elif key == "q":
             self.cancel()
+        elif key == "T" and task and not self.searching:
+            self.toggle_plan(task)
         elif key == Keys.ControlS:
             self.flush()
         elif key in ("u", Keys.ControlR):

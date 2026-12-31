@@ -132,15 +132,15 @@ log commands never launch the service.
 
 The service exchanges changes on startup, listens for Gmail IMAP IDLE
 notifications and renews IDLE every 25 minutes. It checks SQLite every five
-minutes for unsent work, including edits in long-running Kanban, Add and Edit
+minutes for unsent work, including edits in long-running Plan, Kanban, Add and Edit
 sessions. Direct edits and exiting a changed interactive session request
 an immediate upload. **Only saved edits sync.** A manual sync or incoming
 change can also flush the queue early.
 
-Kanban and interactive Edit keep changes available for undo until the next
+Plan, Kanban and interactive Edit keep changes available for undo until the next
 save. Press Ctrl+S while browsing before running `devcord sync` in another
 terminal. The listener can only upload edits already saved to SQLite.
-Both screens save after 15 seconds without edits, after five minutes of
+All three screens save after 15 seconds without edits, after five minutes of
 continuous editing or on normal exit. Creating a task or switching lists
 in Kanban also saves pending changes. Single-action commands save immediately.
 
@@ -157,13 +157,13 @@ Other platforms can continue to use manual sync.
 
 ## Live refresh
 
-On a configured device, Kanban, Edit, Add and the single-action pickers
+On a configured device, Plan, Kanban, Edit, Add and the single-action pickers
 check SQLite every half second for newly applied remote operations. This
 works with both the listener and a manual sync in another terminal.
 The screens make no Gmail requests. Local saves, upload acknowledgements
 and listener status updates do not interrupt typing.
 
-- When new remote operations arrive, Kanban and interactive Edit discard
+- When new remote operations arrive, Plan, Kanban and interactive Edit discard
   unsaved changes and redo history, reload and report the number of discarded
   edits. This also applies to changes received for a different list.
 - A card follows its task to a new column. Searches, subtask levels and
@@ -177,6 +177,27 @@ and listener status updates do not interrupt typing.
   notice. Check the destination before creating the task.
 - If a sync arrives just as you submit a change, Devcord skips the stale
   action. Review the refreshed screen and repeat the action if needed.
+
+## Daily Plan
+
+Upgrade each device and restart its listener to share today's selections.
+Press Ctrl+S in Plan, Edit or Kanban before switching devices. The latest
+selection or removal wins for each task and calendar day. Each device
+interprets the event timestamp in its own time zone. Yesterday's selection
+never automatically becomes today's work.
+
+A plan change uses a zero-minute time adjustment with an additional
+`plan_selected` flag. Devcord 3.0 can acknowledge this event and continue
+processing later edits with unchanged time totals. Older clients have no
+plan view and cannot apply selections retroactively after upgrading.
+As with other task edits, an older client that independently deleted the
+same task may report a missing-task conflict. Upgraded clients ignore
+selections for deleted tasks.
+
+Snapshots omit both plan selections and their conflict timestamps. A new
+device sees selection events after its starting snapshot. To share a
+missing selection again, remove and re-add it on the original device,
+then save and sync.
 
 ## Conflicts and retries
 
