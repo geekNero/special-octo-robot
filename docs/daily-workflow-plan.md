@@ -1,8 +1,8 @@
 # Devcord implementation plan · Undo, Plan, Focus and Statistics
 
-**Status — Phase 2 complete.** Interactive Edit and Kanban share undo,
-redo and deferred saves. Single-action commands still save immediately.
-Phase 3, rolling seven-day activity, is next.
+**Status — Phase 3 complete.** Schema 3 records seven local days of activity.
+Phase 4, Daily Plan, is next. Decide how older clients will handle plan
+membership events before sending them.
 
 **Starting point** — `feature/daily-workflow` from
 [`master` at 872521d](https://github.com/geekNero/special-octo-robot/commit/872521d5d83948b21442ec9d4f09853772d74ad1)
@@ -15,7 +15,7 @@ Phase 3, rolling seven-day activity, is next.
 | --- | --- | --- |
 | [x] 1 | Kanban undo, redo and deferred saves | Verify real key sequences, cascades, responsiveness and sync races |
 | [x] 2 | Reuse the same editing session in Edit | Verify nested tasks, archive, search and immediate CLI actions |
-| [ ] 3 | Rolling seven-day activity | Verify upgrade, local recording, incoming events and expiry |
+| [x] 3 | Rolling seven-day activity | Verify upgrade, local recording, incoming events and expiry |
 | [ ] 4 | Daily Plan across lists | Verify selection, switching days and compatibility with existing sync |
 | [ ] 5 | Focus from today's plan | Verify timing, description editing and interruption handling |
 | [ ] 6 | Seven-day Statistics | Verify daily totals and read-only day details |
@@ -159,8 +159,12 @@ subtree edits, then builds the visible rows for open tasks or the archive.
 
 ## 3. Seven calendar days of activity
 
-Add one normalized table named `daily_activity`. The composite primary key
-is `(date, task_uuid)`. Consider SQLite `WITHOUT ROWID`.
+### Implementation record
+
+[Phase 3 code](https://github.com/geekNero/special-octo-robot/commit/df8b1165409eddc253c97566d97f8080c937f3f6)
+adds `daily_activity` as a SQLite `WITHOUT ROWID` table keyed by
+`(date, task_uuid)`. The `selected` flag defaults to zero and is reserved
+for Phase 4. No new commands or sync operation types were added.
 
 | Column | Meaning |
 | --- | --- |
@@ -170,30 +174,28 @@ is `(date, task_uuid)`. Consider SQLite `WITHOUT ROWID`.
 | `completed` | Boolean indicating completion on that day |
 | `time_spent` | Integer minutes attributed to that day |
 
-Use zero defaults for flags and minutes. No JSON arrays, separate activity
-UUID, planned-date column on tasks or cascading foreign key. Retain seven
-**dates**, allowing many tasks per date. Expire older rows locally on use
-and when a long session crosses midnight. No retention event or scheduled
-`VACUUM`. Keep history for deleted tasks until expiry.
-
-- Add a versioned migration from schema 2 with verified backup. Keep the
-  existing UUIDs, queue and checkpoints. Ensure the old sync migration
-  cannot run again on schema 2. Check fresh installs, existing upgrade
-  paths, `app/recovery.py` and the in-memory snapshot verifier.
-- Record committed changes atomically, including when Gmail is disabled.
-  Count each newly completed task once, including affected subtasks.
-  Reopening on the same day clears that day's completion. Preserve prior
-  days. Time adjustments update both the task total and daily minutes.
-  Do not infer past daily activity from cumulative totals.
-- For remote replay, use the event timestamp to find the day. Apply only
-  effective changes once. Ignore expired **activity** while still applying
-  legitimate task updates and advancing sync checkpoints. Test duplicate
-  delivery, stale timestamps, time zones and midnight.
-- Exclude this table from Gmail snapshots and clear unrelated local
-  activity on workspace replacement. A newly joined device may have
-  incomplete statistics. This is acceptable. The seven-day limit applies
-  to the activity table. Existing backups and the sync journal have their
-  own retention rules.
+- `app/activity.py` records changes in the task transaction. A completion
+  counts once per task per day, including newly completed descendants.
+  Reopening clears that day's flag only. Signed time corrections apply on
+  the day of the adjustment and can leave a negative daily balance. A
+  recovered lifetime total carries a `recovered` flag on its time event
+  so peers skip daily credit.
+- Local actions use the action timestamp, including deferred edits saved
+  after midnight. Replay uses the event timestamp in the receiving device's
+  time zone. Only accepted changes count. Events outside the window still
+  update the task and checkpoint.
+- Opening the database, running a terminal session across midnight or
+  leaving the listener running expires old rows locally. The window covers
+  today and six previous calendar dates. Deleted tasks retain their history
+  until expiry. Backups and journal entries have separate retention rules.
+- Gmail snapshots omit the table. Replacing a workspace clears its old
+  activity and replay adds only operations after the snapshot checkpoint.
+  Do not infer past activity from task totals.
+- All 227 tests passed from source and from an installed wheel on Linux
+  (UTC and Asia/Kolkata respectively), including simulated peer replay,
+  rollback, midnight, time zones and expiry. A separate upgrade from the
+  Phase 2 checkout preserved UUIDs and pending operations, verified one
+  schema 2 backup and counted only newly logged minutes.
 
 ## 4. Daily Plan
 
@@ -270,7 +272,7 @@ IDs, deletion and expiry after a gap longer than a week.
 | --- | --- |
 | Plan presentation | Omit an automatic overdue backlog to keep yesterday's tasks out. Confirm deadline sections and bindings before changing existing screens. |
 | Plan sync | Decide the compatibility strategy and whether membership events replace the earlier full-list proposal. |
-| Timer and corrections | Decide the periodic flush interval, treatment of negative adjustments across dates, and whether Focus pauses for a new day's empty plan. |
+| Timer and corrections | Decide the periodic flush interval and whether Focus pauses for a new day's empty plan. |
 
 ## Verification for each implementation step
 
