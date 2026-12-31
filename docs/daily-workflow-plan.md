@@ -1,9 +1,8 @@
 # Devcord implementation plan · Undo, Plan, Focus and Statistics
 
-**Status — awaiting review.** This branch contains a design document only.
-Wait for the user's review before implementing anything. After review, work
-on one feature at a time, starting with Kanban. Update the checklist with
-the relevant commit, tests and any revised decisions as each step lands.
+**Status — Phase 1 complete.** Kanban is ready for user testing. Edit and
+standalone CLI mutations still save immediately. Keep later phases separate
+and update this checklist as each lands.
 
 **Starting point** — `feature/daily-workflow` from
 [`master` at 872521d](https://github.com/geekNero/special-octo-robot/commit/872521d5d83948b21442ec9d4f09853772d74ad1)
@@ -14,7 +13,7 @@ the relevant commit, tests and any revised decisions as each step lands.
 
 | Step | Deliverable | Checkpoint before moving on |
 | --- | --- | --- |
-| [ ] 1 | Kanban undo, redo and deferred saves | Verify real key sequences, cascades, responsiveness and sync races |
+| [x] 1 | Kanban undo, redo and deferred saves | Verify real key sequences, cascades, responsiveness and sync races |
 | [ ] 2 | Reuse the same editing session in Edit | Verify nested tasks, archive, search and immediate CLI actions |
 | [ ] 3 | Rolling seven-day activity | Verify upgrade, local recording, incoming events and expiry |
 | [ ] 4 | Daily Plan across lists | Verify selection, switching days and compatibility with existing sync |
@@ -26,6 +25,33 @@ Recurring tasks, an all-tasks Focus picker, separate progress notes, Linux
 session tracking and permanent undo history are out of scope.
 
 ## 1. Kanban first
+
+### Implementation record
+
+[Phase 1 code](https://github.com/geekNero/special-octo-robot/commit/c05ae0da1bdb4be1cfd975221377d32a8b19c86e)
+uses `app/undo.py` for action history and `app/kanban.py` for board state,
+timing and keyboard controls. Redo transfers the same action between stacks
+and reapplies it. There is no second task snapshot. A new edit clears redo.
+
+- The five-minute maximum is enabled. Ctrl+C follows Esc, closing a dialog
+  or search first, then saving and exiting from the board. Ctrl+S worked
+  with flow control disabled by prompt-toolkit in a Linux pseudo-terminal.
+- A local write conflict keeps the batch for correction. Changes to child
+  membership invalidate a pending subtree deletion or completion, but an
+  independent priority edit on the parent can still save.
+- The installed wheel passed 200 tests on Linux, including real key sequences,
+  fake-clock deadlines, transaction rollback and simulated incoming sync.
+  The ten-edit trace in [test_undo.py](../tests/test_undo.py) recorded no
+  SQL during the edits, then one commit and one board reload at save.
+- A local, sync-disabled benchmark timed ten one-minute adjustments including
+  the final save. Median of seven runs after warm-up, excluding screen rendering,
+  was 133 ms before and 12 ms after at 150 tasks, and 352 ms before and 50 ms
+  after at 1,500 tasks. These figures are specific to the test machine.
+
+For Phase 2, share session behavior without changing the single-action picker.
+The board includes every status, but the editor filters tasks. Preserve hidden
+descendants when completing or deleting a tree and restore the right filtered
+selection on undo.
 
 ### Option A — one action with the previous state of affected tasks
 
@@ -78,7 +104,7 @@ unfinished text on a timer. Do not hold a write transaction across user input.
 
 ### Implementation notes and boundaries
 
-- **Session ownership.** A small proposed `app/undo.py` owns the two stacks
+- **Session ownership.** `app/undo.py` owns the two stacks
   and save rules. Use a monotonic clock for timers. Keep the actual action
   time separately for completion dates, activity and conflict resolution.
 - **Display.** Inspect `app/models.py`, `application.list_tasks`,
@@ -233,15 +259,13 @@ even when a task or list no longer exists. Historical details never repopulate
 Plan. Test empty weeks, zero-duration bars, repeat completions, cross-list
 IDs, deletion and expiry after a gap longer than a week.
 
-## Decisions to confirm during review
+## Decisions for later phases
 
 | Topic | Proposed default or unresolved choice |
 | --- | --- |
-| Continuous edits | Cap a dirty session at five minutes, then save locally. The existing listener can only upload committed work. |
 | Plan presentation | Omit an automatic overdue backlog to keep yesterday's tasks out. Confirm deadline sections and bindings before changing existing screens. |
 | Plan sync | Decide the compatibility strategy and whether membership events replace the earlier full-list proposal. |
 | Timer and corrections | Decide the periodic flush interval, treatment of negative adjustments across dates, and whether Focus pauses for a new day's empty plan. |
-| Terminal shortcuts | Confirm a fallback if the terminal intercepts Ctrl+S and how Ctrl+C should handle unsaved edits. |
 
 ## Verification for each implementation step
 
