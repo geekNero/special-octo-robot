@@ -1,7 +1,7 @@
 """Task navigation shared by the editor and single-action pickers."""
 
 import sys
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 from datetime import date, timedelta
 
@@ -57,6 +57,17 @@ class ListChoice:
     parent_id: None = None
 
 
+def loaded_progress(tasks) -> dict[int, tuple[int, int]]:
+    """Count all direct children before applying the picker's status filter."""
+    counts, done = Counter(), Counter()
+    for task in tasks:
+        if task.parent_id is not None:
+            counts[task.parent_id] += 1
+            if task.status == Status.DONE:
+                done[task.parent_id] += 1
+    return {key: (done[key], n) for key, n in counts.items()}
+
+
 class Browser:
     def __init__(self, tasks, table, *, db=None, task_id=None, archive=False):
         self.table = table
@@ -80,9 +91,7 @@ class Browser:
             # A status filter can hide the parent of a visible task.
             self.children[self.level(t)].append(t)
         self.progress = (
-            application.child_progress(self.db, self.table)
-            if self.db is not None
-            else {}
+            loaded_progress(self.all.values()) if self.db is not None else {}
         )
 
     def visible(self, task):
@@ -153,20 +162,20 @@ class Browser:
         if accept and task:
             self.focus(task)
 
-    def reload(self, query, *, lists=None):
+    def reload(self, query, *, items=None):
         """Rebuild the underlying level before reapplying a live search."""
         searching = self.matches is not None
         selected = self.current.id if self.current else None
         if searching:
             self.end_search(False)
         previous = self.current.id if self.current else None
-        if lists is not None:
-            self._load(lists)
+        if self.db is None:
+            self._load(items)
             self.index = next(
                 (i for i, row in enumerate(self.rows) if row.id == previous), 0
             )
         else:
-            self.refresh(previous)
+            self.refresh(previous, items)
         if searching:
             self.search(query)
             self.index = next(
@@ -183,8 +192,8 @@ class Browser:
         application.edit_task(self.db, self.table, task.id, **changes)
         self.refresh(task.id)
 
-    def refresh(self, task_id):
-        self._load(load_tasks(self.db, self.table))
+    def refresh(self, task_id, items=None):
+        self._load(load_tasks(self.db, self.table) if items is None else items)
         # Edits can reorder siblings or remove the last visible child.
         if task_id in self.tasks:
             self.focus(self.tasks[task_id])

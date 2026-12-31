@@ -260,3 +260,76 @@ def test_single_action_picker_updates_before_selection(db, devices):
     assert ui.browser.table == "Home"
     assert ui.browser.current.title == "First aid"
     assert not ui.popup and ui.searching
+
+
+@pytest.mark.parametrize("on_save", [False, True])
+def test_board_sync_discards_only_unsaved_actions_even_at_commit(db, devices, on_save):
+    peer, listener = devices
+    ui = Kanban(Board(db, "tasks"))
+    ui.press("i")
+    ui.save(title="Temporary")
+    ui.press("u")
+    with listener:
+        journal.put(listener, "last_sync", "1234")
+    assert not ui.check_sync()
+    assert ui.browser.history.pending and ui.browser.history.undone
+    application.edit_task(peer, "tasks", 1, title="Remote")
+    assert receive(devices) == 1
+    if on_save:
+        assert not ui.flush()
+    else:
+        assert ui.check_sync()
+    assert not ui.browser.history.pending and not ui.browser.history.undone
+    assert "Discarded 1 unsaved change" in ui.notice
+    ui.press(Keys.ControlR)
+    assert ui.browser.current.title == "Remote"
+    assert ui.browser.current.status == Status.PENDING
+    assert not sync.pending(db)
+
+
+def test_board_undo_has_no_sync_side_effects_and_commit_preserves_time(
+    db, devices, monkeypatch
+):
+    peer, _ = devices
+    ui = Kanban(Board(db, "tasks"))
+    stamp = 1_800_000_000_000_000_000
+    monkeypatch.setattr("app.undo.time_ns", lambda: stamp)
+    ui.press("x")
+    ui.press("y")
+    ui.press("u")
+    ui.press("c")
+    ui.save(minutes=30)
+    ui.press("u")
+    assert sync.pending(db) == []
+    assert ui.flush()
+    ops = sync.pending(db)
+    assert [op["sequence"] for op in ops] == [1, 2]
+    assert [op["created_at"] for op in ops] == [stamp, stamp + 1]
+    assert all(op["kind"] == "task.status" for op in ops)
+    assert all(op["payload"]["after"]["completed_at"] == stamp // 10**9 for op in ops)
+    assert sync.replay(peer, ops) == 2 and sync.replay(peer, ops) == 0
+    assert Board(peer, "tasks").tasks == ui.browser.tasks
+
+
+def test_board_autosaves_without_keypress_or_listener(db, monkeypatch):
+    application.add_task(db, "tasks", "Local")
+    monkeypatch.setattr("app.undo.IDLE_SECONDS", 0.01)
+    with create_app_session(input=DummyInput(), output=DummyOutput()):
+        ui = Kanban(Board(db, "tasks"))
+
+        def start():
+            asyncio.get_running_loop().call_later(
+                4, lambda: ui.app.exit(result="timeout")
+            )
+
+        def rendered(app):
+            if not app.is_done and ui.notice.startswith("Saved "):
+                app.exit(result="saved")
+
+        with create_pipe_input() as pipe:
+            ui.app.input = pipe
+            ui.app.pre_run_callables.append(start)
+            ui.app.after_render += rendered
+            pipe.send_text("i")
+            assert ui.run() == "saved"
+        assert application.get_task(db, 1, 1).status == Status.ACTIVE

@@ -122,7 +122,12 @@ def check_title(db, target, parent, title, exclude=None):
         raise ValueError("Task with same name already exists on this level.")
 
 
-def add_task(
+def add_task(db, table, title, *, expected=None, **values):
+    with write(db, expected=expected):
+        return add_task_in_transaction(db, table, title, **values)
+
+
+def add_task_in_transaction(
     db,
     table: str,
     title: str,
@@ -133,39 +138,42 @@ def add_task(
     deadline=None,
     priority=0,
     label=None,
-    expected=None,
 ) -> int:
+    target = list_id(db, table)
+    if parent_id is not None:
+        get_task(db, target, parent_id)
+    check_title(db, target, parent_id, title)
+    task_id = db.execute(
+        "SELECT next_id FROM task_lists WHERE id=?", (target,)
+    ).fetchone()[0]
+    db.execute("UPDATE task_lists SET next_id=next_id+1 WHERE id=?", (target,))
+    db.execute(
+        """INSERT INTO tasks(list_id,id,title,parent_id,description,status,
+        deadline,priority,label,completed_at,uuid) VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+        (
+            target,
+            task_id,
+            title,
+            parent_id,
+            description,
+            status.value,
+            deadline.isoformat() if deadline else None,
+            priority,
+            label,
+            int(time.time()) if status == Status.DONE else None,
+            str(uuid4()),
+        ),
+    )
+    journal.created_task(db, target, task_id)
+    return task_id
+
+
+def edit_task(db, table, task_id, *, expected=None, **values):
     with write(db, expected=expected):
-        target = list_id(db, table)
-        if parent_id is not None:
-            get_task(db, target, parent_id)
-        check_title(db, target, parent_id, title)
-        task_id = db.execute(
-            "SELECT next_id FROM task_lists WHERE id=?", (target,)
-        ).fetchone()[0]
-        db.execute("UPDATE task_lists SET next_id=next_id+1 WHERE id=?", (target,))
-        db.execute(
-            """INSERT INTO tasks(list_id,id,title,parent_id,description,status,
-            deadline,priority,label,completed_at,uuid) VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
-            (
-                target,
-                task_id,
-                title,
-                parent_id,
-                description,
-                status.value,
-                deadline.isoformat() if deadline else None,
-                priority,
-                label,
-                int(time.time()) if status == Status.DONE else None,
-                str(uuid4()),
-            ),
-        )
-        journal.created_task(db, target, task_id)
-        return task_id
+        return edit_task_in_transaction(db, table, task_id, **values)
 
 
-def edit_task(
+def edit_task_in_transaction(
     db,
     table: str,
     task_id: int,
@@ -179,64 +187,65 @@ def edit_task(
     clear_deadline=False,
     minutes: int = 0,
     delete=False,
-    expected=None,
+    action_ns=None,
 ):
-    with write(db, expected=expected):
-        target = list_id(db, table)
-        task = get_task(db, target, task_id)
-        subtree = delete or status == Status.DONE
-        before = journal.task_rows(db, target, task_id, subtree)
-        if delete:
-            if before:
-                entity = next(
-                    key for key, row in before.items() if row["id"] == task_id
-                )
-                journal.record(
-                    db, "task.delete", entity, guard=journal.deletion_guard(before)
-                )
-            db.execute("DELETE FROM tasks WHERE list_id=? AND id=?", (target, task_id))
-            return
-        if title is not None or (
-            task.status == Status.DONE and status in (Status.ACTIVE, Status.PENDING)
-        ):
-            check_title(
+    target = list_id(db, table)
+    task = get_task(db, target, task_id)
+    subtree = delete or status == Status.DONE
+    before = journal.task_rows(db, target, task_id, subtree)
+    if delete:
+        if before:
+            entity = next(key for key, row in before.items() if row["id"] == task_id)
+            journal.record(
                 db,
-                target,
-                task.parent_id,
-                title if title is not None else task.title,
-                task_id,
+                "task.delete",
+                entity,
+                action_ns=action_ns,
+                guard=journal.deletion_guard(before),
             )
-        now = int(time.time())
-        db.execute(
-            """UPDATE tasks SET title=coalesce(?,title),description=coalesce(?,description),
-            deadline=CASE WHEN ? THEN NULL ELSE coalesce(?,deadline) END,
-            priority=coalesce(?,priority),label=coalesce(?,label),
-            time_spent=time_spent+?, updated_at=? WHERE list_id=? AND id=?""",
-            (
-                title,
-                description,
-                clear_deadline,
-                deadline.isoformat() if deadline else None,
-                priority,
-                label,
-                minutes,
-                now,
-                target,
-                task_id,
-            ),
+        db.execute("DELETE FROM tasks WHERE list_id=? AND id=?", (target, task_id))
+        return
+    if title is not None or (
+        task.status == Status.DONE and status in (Status.ACTIVE, Status.PENDING)
+    ):
+        check_title(
+            db,
+            target,
+            task.parent_id,
+            title if title is not None else task.title,
+            task_id,
         )
-        if status == Status.DONE:
-            db.execute(
-                """WITH RECURSIVE tree(id) AS (
-                SELECT ? UNION ALL SELECT t.id FROM tasks t JOIN tree ON t.parent_id=tree.id
-                WHERE t.list_id=?
-            ) UPDATE tasks SET status='Completed',completed_at=coalesce(completed_at,?), updated_at=?
-              WHERE list_id=? AND id IN (SELECT id FROM tree)""",
-                (task_id, target, now, now, target),
-            )
-        elif status:
-            db.execute(
-                "UPDATE tasks SET status=?,completed_at=NULL WHERE list_id=? AND id=?",
-                (status.value, target, task_id),
-            )
-        journal.edited_tasks(db, target, task_id, before, subtree)
+    now = int(time.time()) if action_ns is None else action_ns // 1_000_000_000
+    db.execute(
+        """UPDATE tasks SET title=coalesce(?,title),description=coalesce(?,description),
+        deadline=CASE WHEN ? THEN NULL ELSE coalesce(?,deadline) END,
+        priority=coalesce(?,priority),label=coalesce(?,label),
+        time_spent=time_spent+?, updated_at=? WHERE list_id=? AND id=?""",
+        (
+            title,
+            description,
+            clear_deadline,
+            deadline.isoformat() if deadline else None,
+            priority,
+            label,
+            minutes,
+            now,
+            target,
+            task_id,
+        ),
+    )
+    if status == Status.DONE:
+        db.execute(
+            """WITH RECURSIVE tree(id) AS (
+            SELECT ? UNION ALL SELECT t.id FROM tasks t JOIN tree ON t.parent_id=tree.id
+            WHERE t.list_id=?
+        ) UPDATE tasks SET status='Completed',completed_at=coalesce(completed_at,?), updated_at=?
+          WHERE list_id=? AND id IN (SELECT id FROM tree)""",
+            (task_id, target, now, now, target),
+        )
+    elif status:
+        db.execute(
+            "UPDATE tasks SET status=?,completed_at=NULL WHERE list_id=? AND id=?",
+            (status.value, target, task_id),
+        )
+    journal.edited_tasks(db, target, task_id, before, subtree, action_ns=action_ns)

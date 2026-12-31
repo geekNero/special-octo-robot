@@ -222,7 +222,7 @@ class TaskScreen:
 
     def reload_choices(self):
         if self.popup == "L":
-            self.choices.reload(self.query.text, lists=list_choices(self.db))
+            self.choices.reload(self.query.text, items=list_choices(self.db))
         elif self.popup == "s":
             self.choices.table = self.table
             self.choices.reload(self.query.text)
@@ -424,7 +424,9 @@ class TaskScreen:
                 # This key targeted the previous view. Don't send it to the
                 # replacement row or dismiss a newly opened sync notice.
                 if not self.popup:
-                    self.notice = "Synced · Action skipped, please retry"
+                    self.notice = (
+                        self.notice or "Synced"
+                    ) + " · Action skipped, please retry"
                 elif self.popup in FIELDS:
                     self.error = "Synced · Review and try again"
                 return

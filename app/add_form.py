@@ -56,7 +56,6 @@ class AddForm(TaskScreen):
     dialog_width = 84
 
     def __init__(self, db, table, draft, *, subtask=False, desc=False, host=None):
-        self.created = None
         self.db = db
         self.table = table
         self.list_uuid = database.list_uuid(db, table)
@@ -64,7 +63,8 @@ class AddForm(TaskScreen):
         self.subtask = subtask
         self.parent = ""
         if draft.parent_id is not None:
-            tasks = Browser(load_tasks(db, table), table, task_id=draft.parent_id)
+            items = host.browser.tasks.values() if host else load_tasks(db, table)
+            tasks = Browser(items, table, task_id=draft.parent_id)
             self.set_parent(tasks)
         self.options = False
         self.title = TextArea(multiline=False, style="class:field")
@@ -242,7 +242,7 @@ class AddForm(TaskScreen):
             if self.options:
                 self.toggle_options()
             self.host.close_popup()
-            self.host.finish_add(created, self.created is not None)
+            self.host.finish_add(created)
         else:
             self.app.exit()
 
@@ -258,16 +258,14 @@ class AddForm(TaskScreen):
             self.select("s")
             return
         title = self.title.text
-        task_id = application.add_task(
-            self.db,
-            self.table,
-            title,
-            expected=(self.host or self).remote,
-            **asdict(self.draft),
-        )
-        self.created = (self.table, task_id)
+        if self.host:
+            task_id = self.host.create_task(self, title, asdict(self.draft))
+        else:
+            task_id = application.add_task(
+                self.db, self.table, title, expected=self.remote, **asdict(self.draft)
+            )
         if not again:
-            self.finish(self.created)
+            self.finish((self.table, task_id))
             return
         self.draft = Draft(parent_id=self.draft.parent_id)
         self.title.buffer.reset()
@@ -283,7 +281,10 @@ class AddForm(TaskScreen):
     def select(self, key):
         if key == "L":
             return self.select_list(self.db, self.table, "Destination list")
-        choices = Browser(load_tasks(self.db, self.table), self.table, db=self.db)
+        if self.host and self.table == self.host.browser.table:
+            choices = Browser(self.host.browser.ordered_tasks(), self.table, db=self.db)
+        else:
+            choices = Browser(load_tasks(self.db, self.table), self.table, db=self.db)
         if self.draft.parent_id in choices.tasks:
             choices.focus(choices.tasks[self.draft.parent_id])
         self.show_choices(key, "Select parent", choices)

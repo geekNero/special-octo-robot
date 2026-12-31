@@ -112,11 +112,26 @@ Press `v` to see the entire archive. Subtask boards always show all completions.
 | Space | View task details |
 | `n` `d` `e` `r` `b` `t` | Edit title, deadline, description, priority, label or minutes |
 | `x` | Confirm deletion of a task and its subtasks |
+| `u` / Ctrl+R | Undo or redo the last unsaved action |
+| Ctrl+S | Save all pending changes and clear undo history |
 | `?` / Esc / `q` | Show shortcuts, cancel a dialog or quit the board |
 
-**Moves save immediately.** Moving into Completed completes the entire
-subtree. Moving back to In Progress or reopening affects only the selected
-task. Use `H` and `L` if your terminal intercepts Shift+Arrow.
+**Kanban saves after 15 seconds without edits**, or after five minutes of
+continuous editing. The status line shows the pending count and countdown.
+Navigation and search do not reset the timer. Press Ctrl+S while browsing to
+save now. Creating a task, switching lists or quitting the board also saves
+pending edits. Each successful save clears undo and redo. A failed save
+leaves the edits available for correction and retry.
+
+Moving into Completed completes the entire subtree. Press `u` once to undo
+a completion or deletion, including its subtasks. Reopening a task with a
+status shortcut affects only that card. Use `H` and `L` if your terminal
+intercepts Shift+Arrow.
+
+**Incoming sync discards pending board edits.** Save before manually syncing
+or switching devices. Other terminals see changes only after a save. A crash
+can lose unsaved edits. Standalone Add, Edit and direct CLI actions retain
+their existing save behavior.
 
 The add form uses the same shortcuts as `devcord add`, including Tab for
 options and Ctrl-N to create another task. New drafts start pending.

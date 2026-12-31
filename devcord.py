@@ -549,10 +549,13 @@ def edit(ctx, task_id, table, archive, **options):
 def kanban(table):
     """Open an interactive board for the current or specified list.
 
-    Navigate with arrows. Shift+Left/Right or H/L moves a card and saves
-    immediately. Use a to add, s for subtasks, Tab to switch lists, / to
-    search and ? for shortcuts. At the top level, v toggles between the
-    last seven days of completed tasks and the full archive.
+    Navigate with arrows. Shift+Left/Right or H/L moves a card. Use a to
+    add, s for subtasks, Tab to switch lists, / to search and ? for shortcuts.
+    At the top level, v toggles between recent completions and the full archive.
+
+    Use u to undo, Ctrl+R to redo and Ctrl+S to save. Edits save after
+    15 seconds of inactivity, on creation, list switch or exit. Incoming
+    sync discards unsaved edits.
     """
     from app.picker import require_terminal
 

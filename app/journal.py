@@ -84,7 +84,7 @@ def store(db, operation, state):
     )
 
 
-def record(db, kind, entity_uuid, **payload):
+def record(db, kind, entity_uuid, *, action_ns=None, **payload):
     device = device_id(db)
     if not device:
         return
@@ -101,7 +101,10 @@ def record(db, kind, entity_uuid, **payload):
             kind=kind,
             entity_uuid=entity_uuid,
             payload=payload,
-            created_at=max(time.time_ns(), int(metadata(db, "clock", "0")) + 1),
+            created_at=max(
+                time.time_ns() if action_ns is None else action_ns,
+                int(metadata(db, "clock", "0")) + 1,
+            ),
         ),
         "pending",
     )
@@ -152,7 +155,7 @@ def deletion_guard(rows):
     return hashlib.sha256(json.dumps(content).encode()).hexdigest()
 
 
-def edited_tasks(db, target, task_id, before, subtree):
+def edited_tasks(db, target, task_id, before, subtree, *, action_ns=None):
     if not before:
         return
     after = task_rows(db, target, task_id, subtree)
@@ -168,9 +171,10 @@ def edited_tasks(db, target, task_id, before, subtree):
                     db,
                     kind,
                     entity,
+                    action_ns=action_ns,
                     before={k: old[k] for k in changed},
                     after={k: new[k] for k in changed},
                 )
         minutes = new["time_spent"] - old["time_spent"]
         if minutes:
-            record(db, "task.time_adjust", entity, minutes=minutes)
+            record(db, "task.time_adjust", entity, action_ns=action_ns, minutes=minutes)
