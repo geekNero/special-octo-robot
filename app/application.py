@@ -4,7 +4,7 @@ from collections import Counter
 from datetime import date
 from uuid import uuid4
 
-from . import journal
+from . import activity, journal
 from .database import list_id, write
 from .models import Status, Task
 
@@ -147,6 +147,9 @@ def add_task_in_transaction(
         "SELECT next_id FROM task_lists WHERE id=?", (target,)
     ).fetchone()[0]
     db.execute("UPDATE task_lists SET next_id=next_id+1 WHERE id=?", (target,))
+    entity = str(uuid4())
+    action_ns = time.time_ns()
+    now = action_ns // 1_000_000_000
     db.execute(
         """INSERT INTO tasks(list_id,id,title,parent_id,description,status,
         deadline,priority,label,completed_at,uuid) VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
@@ -160,11 +163,12 @@ def add_task_in_transaction(
             deadline.isoformat() if deadline else None,
             priority,
             label,
-            int(time.time()) if status == Status.DONE else None,
-            str(uuid4()),
+            now if status == Status.DONE else None,
+            entity,
         ),
     )
-    journal.created_task(db, target, task_id)
+    activity.record(db, entity, now, status=status)
+    journal.created_task(db, target, task_id, action_ns=action_ns)
     return task_id
 
 
@@ -192,7 +196,14 @@ def edit_task_in_transaction(
     target = list_id(db, table)
     task = get_task(db, target, task_id)
     subtree = delete or status == Status.DONE
-    before = journal.task_rows(db, target, task_id, subtree)
+    syncing = journal.device_id(db)
+    # Even a completed parent can have newly added open descendants.
+    track = not delete and (
+        minutes != 0
+        or status == Status.DONE
+        or (status is not None and task.status == Status.DONE)
+    )
+    before = journal.task_rows(db, target, task_id, subtree) if syncing or track else {}
     if delete:
         if before:
             entity = next(key for key, row in before.items() if row["id"] == task_id)
@@ -215,7 +226,9 @@ def edit_task_in_transaction(
             title if title is not None else task.title,
             task_id,
         )
-    now = int(time.time()) if action_ns is None else action_ns // 1_000_000_000
+    if action_ns is None:
+        action_ns = time.time_ns()
+    now = action_ns // 1_000_000_000
     db.execute(
         """UPDATE tasks SET title=coalesce(?,title),description=coalesce(?,description),
         deadline=CASE WHEN ? THEN NULL ELSE coalesce(?,deadline) END,
@@ -248,4 +261,15 @@ def edit_task_in_transaction(
             "UPDATE tasks SET status=?,completed_at=NULL WHERE list_id=? AND id=?",
             (status.value, target, task_id),
         )
-    journal.edited_tasks(db, target, task_id, before, subtree, action_ns=action_ns)
+    if track:
+        for entity, row in before.items():
+            activity.record(
+                db,
+                entity,
+                now,
+                before=row["status"],
+                status=status,
+                minutes=minutes if row["id"] == task_id else 0,
+            )
+    if syncing:
+        journal.edited_tasks(db, target, task_id, before, subtree, action_ns=action_ns)

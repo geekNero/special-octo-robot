@@ -63,7 +63,7 @@ def test_migrates_once_and_backs_up(run):
     for name in ("tasks", "task_lists"):
         assert json.loads(run("list", "--json", "-tb", name).output)[0]["title"] == name
     with closing(sqlite3.connect(path)) as db:
-        assert db.execute("PRAGMA user_version").fetchone() == (2,)
+        assert db.execute("PRAGMA user_version").fetchone() == (3,)
         assert db.execute(
             "SELECT count(*) FROM sqlite_master WHERE name IN ('sessions','session_data','jira')"
         ).fetchone() == (0,)
@@ -173,7 +173,7 @@ def test_published_1_1_0_time_spent_survives_upgrade(run):
         assert db.execute(
             "SELECT count(*) FROM tasks WHERE time_spent=600"
         ).fetchone() == (2,)
-        assert db.execute("PRAGMA user_version").fetchone() == (2,)
+        assert db.execute("PRAGMA user_version").fetchone() == (3,)
     (backup,) = path.parent.glob("*.bak")
     with closing(sqlite3.connect(backup)) as db:
         assert db.execute("SELECT time_spent FROM Devcord WHERE id=1").fetchone() == (
@@ -259,4 +259,85 @@ def test_development_build_can_log_minutes_before_recovery(run):
     assert (restored, skipped) == (2, 2)
     assert json.loads(run("list", "--json").output)[0]["time_spent"] == 7
     with closing(sqlite3.connect(path)) as db:
-        assert db.execute("PRAGMA user_version").fetchone() == (2,)
+        assert db.execute("PRAGMA user_version").fetchone() == (3,)
+
+
+def test_schema_two_upgrade_preserves_existing_sync_state_and_makes_verified_backup():
+    from app import application, database, journal, sync
+
+    path, config = data_paths()
+    db, _ = database.connect(path, config)
+    with closing(db):
+        sync.enable(db)
+        application.add_task(db, "tasks", "Keep")
+        application.edit_task(db, "tasks", 1, minutes=60)
+        queue = sync.pending(db)
+        task_uuid = queue[0]["entity_uuid"]
+        list_uuid = database.list_uuid(db, "tasks")
+        device = journal.device_id(db)
+        through = sync.checkpoint(db)
+        with db:
+            db.execute("DROP TABLE daily_activity")
+            db.execute("PRAGMA user_version=2")
+
+    db, saved = database.connect(path, config)
+    with closing(db):
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 3
+        assert db.execute("SELECT count(*) FROM daily_activity").fetchone()[0] == 0
+        assert sync.pending(db) == queue
+        assert sync.checkpoint(db) == through
+        assert journal.device_id(db) == device
+        assert database.list_uuid(db, "tasks") == list_uuid
+        assert db.execute("SELECT uuid FROM tasks").fetchone()[0] == task_uuid
+        application.edit_task(db, "tasks", 1, minutes=7)
+        assert application.get_task(db, 1, 1).time_spent == 67
+        assert db.execute("SELECT time_spent FROM daily_activity").fetchone()[0] == 7
+        assert sync.pending(db)[-1]["sequence"] == 3
+    assert list(path.parent.glob("*.bak")) == [saved]
+    assert ".pre-activity-" in saved.name
+    with closing(sqlite3.connect(saved)) as original:
+        assert original.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+        assert original.execute("PRAGMA user_version").fetchone() == (2,)
+        assert original.execute("SELECT time_spent FROM tasks").fetchone() == (60,)
+        assert original.execute("SELECT count(*) FROM sync_operations").fetchone() == (
+            2,
+        )
+    reopened, saved = database.connect(path, config)
+    with closing(reopened):
+        assert saved is None
+
+
+def test_schema_two_time_recovery_updates_lifetime_on_both_devices(tmp_path):
+    from app import database, sync
+    from app.recovery import restore_time
+
+    path, source = earlier_development_db()
+    peer = tmp_path / "peer.db"
+    with closing(sqlite3.connect(path)) as old:
+        with old:
+            old.execute(
+                "ALTER TABLE tasks ADD COLUMN time_spent INTEGER NOT NULL DEFAULT 0"
+            )
+            old.execute("DROP TABLE daily_activity")
+            old.execute("PRAGMA user_version=2")
+        with closing(sqlite3.connect(peer)) as baseline:
+            old.backup(baseline)
+        with old:
+            sync.register(old)
+    other, _ = database.connect(peer, tmp_path / "other.json")
+    with closing(other):
+        sync.enable(other)
+        _, restored, _ = restore_time(path, source)
+        assert restored == 3
+        db, _ = database.connect(*data_paths())
+        with closing(db):
+            assert sync.replay(other, sync.pending(db)) == 3
+            for conn in (db, other):
+                assert (
+                    conn.execute("SELECT sum(time_spent) FROM tasks").fetchone()[0]
+                    == 67
+                )
+                assert (
+                    conn.execute("SELECT count(*) FROM daily_activity").fetchone()[0]
+                    == 0
+                )

@@ -85,7 +85,7 @@ def test_independent_lists(db):
 
 
 def test_completion_independent_of_deadline(db, monkeypatch):
-    monkeypatch.setattr("app.application.time.time", lambda: 12345)
+    monkeypatch.setattr("app.application.time.time_ns", lambda: 12345_000_000_000)
     add_task(db, "tasks", "task", deadline=date(2030, 1, 1))
 
     def fields():

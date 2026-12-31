@@ -43,6 +43,7 @@ def restore(db, snapshot):
         raise ValueError("Empty snapshot.")
     if selected not in names:
         selected = names[0]
+    db.execute("DELETE FROM daily_activity")
     db.execute("DELETE FROM task_lists")
     for item in lists:
         UUID(item["uuid"])
@@ -85,6 +86,7 @@ def verify(snapshot):
             for statement in migrations.SCHEMA:
                 db.execute(statement)
             migrations.add_sync_schema(db)
+            migrations.add_activity_schema(db)
             db.execute(
                 "INSERT INTO task_lists(name,selected,uuid) VALUES('tasks',1,'temp')"
             )

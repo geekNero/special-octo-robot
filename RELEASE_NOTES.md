@@ -1,5 +1,15 @@
 # Unreleased
 
+- Devcord records seven local calendar days of task completions and signed
+  time adjustments. Only saved changes count. Tracking starts at upgrade
+  and preserves existing lifetime totals. The planning and statistics
+  screens are still to come.
+- The first database command creates a verified backup before upgrading
+  existing databases to schema 3. Close open screens and stop a running
+  sync listener before upgrading. Restart it afterward. Earlier releases
+  cannot open schema 3.
+- Sync uses existing task events for activity. Gmail snapshots exclude
+  daily history, so a newly joined device can have incomplete daily totals.
 - Kanban and interactive Edit support undo (`u`), redo (Ctrl+R) and manual
   save (Ctrl+S). One undo restores an entire deleted or completed subtree,
   including hidden tasks. Undo also works in the completed archive.

@@ -3,7 +3,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from uuid import uuid4
 
-from . import journal
+from . import activity, journal
 from .config import read_legacy, retire_legacy
 from .migrations import SCHEMA_VERSION, has_time_column, upgrade
 
@@ -44,6 +44,7 @@ def connect(path: Path, config_path: Path):
         if version != SCHEMA_VERSION or not has_time_column(db):
             with write(db):
                 saved = upgrade(db, path, config.get("current_table", "tasks"))
+        activity.rollover(db)
         retire_legacy(config_path, config)
         return db, saved
     except Exception:

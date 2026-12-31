@@ -30,11 +30,13 @@ If the listener is running, use `devcord sync stop` before installation
 and `devcord sync start` afterward. Keep the same OS user, home directory
 and keyring. No new setup, app password or recovery key is needed.
 
-Opening a schema 1 database from 2.x creates a verified
-`~/.devcord/data.db.pre-sync-*.bak` backup before upgrading to schema 2,
-even if sync is disabled. Older versions can't open schema 2. The local
-database, operation history and backups contain unencrypted task data.
-Protect them and keep your backups.
+The first database command upgrades older databases to schema 3 after
+verifying a backup, even with sync disabled. Devcord 3.0.0 databases
+(schema 2) get a `~/.devcord/data.db.pre-activity-*.bak` backup. Schema 1
+databases from 2.x get a `~/.devcord/data.db.pre-sync-*.bak` backup.
+Existing UUIDs, pending operations and sync checkpoints are preserved.
+Older releases cannot open schema 3. The database, operation history and
+backups contain unencrypted task data. Protect them and keep your backups.
 
 ## Connect two devices
 
@@ -207,7 +209,16 @@ the wire and 64 MiB before compression.
 The first setup creates a snapshot. Devcord creates another after 50 change
 batches, or on `devcord sync snapshot`. Each includes all lists, task data,
 field timestamps and each device's highest continuous operation sequence.
-It excludes credentials, local selection and device identity settings.
+It excludes credentials, local selection, device identity settings and the
+seven-day activity table.
+
+When a device joins, the snapshot replaces the local workspace and clears
+its previous daily history. Later operations count toward activity on the
+receiver's local calendar date for the event. Duplicate deliveries and
+superseded status changes add no activity. Changes from outside the seven-day
+window still update tasks and sync checkpoints. Devices can have different
+daily histories, especially after joining or changing time zones. Expiry is
+local and leaves backups and the operation log alone.
 
 Devcord verifies uploads by reading them back and tests restoring snapshots
 in memory. Cleanup keeps the two newest verified snapshots, the latest

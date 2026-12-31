@@ -15,9 +15,12 @@ Choose one installation in your Python environment.
 | Local tasks only | `python -m pip install --upgrade special-octo-robot` |
 | Local tasks and Gmail sync | `python -m pip install --upgrade 'special-octo-robot[sync]'` |
 
-**Upgrading from 2.x?** The first command that opens the database makes a
-verified backup and upgrades it, even if you keep sync off. Older releases
-cannot open the new database. See the [3.0.0 release notes](https://github.com/geekNero/special-octo-robot/blob/master/RELEASE_NOTES.md).
+**Upgrading from Devcord 3.0.0 or 2.x?** Close open task screens. If you
+use sync, run `devcord sync` and `devcord sync stop` before installing.
+The first command that opens the database creates a verified backup and
+upgrades it to schema 3. Older releases cannot open the upgraded database.
+Run `devcord sync start` afterward to resume a previously running listener.
+Your existing sync setup still works.
 
 ## Quick start
 
@@ -69,6 +72,22 @@ when the remote change affects a different list.
 Already using sync? Keep your existing setup. See the
 [setup and recovery guide](https://github.com/geekNero/special-octo-robot/blob/master/docs/email-sync.md) for upgrades, manual sync,
 credential storage and troubleshooting.
+
+## Seven-day activity history
+
+Devcord now records time adjustments and completions locally for today and
+the previous six calendar days. Tracking starts after the upgrade. Existing
+task totals stay intact. The history has no separate CLI view yet.
+
+- Each task counts once per day, including subtasks completed with a parent.
+  Reopening clears the completion for that day only.
+- A correction such as `devcord edit 12 -tm -5` subtracts five minutes from
+  today's activity and the lifetime total. Today's minutes can be negative.
+- In Kanban and Edit, the action time determines the day, even when you save
+  after midnight. Undoing an unsaved change leaves no activity.
+- Deleting a task or list leaves its contributions until they expire.
+  Each device expires old activity locally. Gmail snapshots omit this history,
+  so a newly joined device can have less activity than the original.
 
 ## Command reference
 

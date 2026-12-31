@@ -110,7 +110,7 @@ def record(db, kind, entity_uuid, *, action_ns=None, **payload):
     )
 
 
-def created_task(db, target, task_id):
+def created_task(db, target, task_id, *, action_ns):
     if not device_id(db):
         return
     row = db.execute(
@@ -124,12 +124,11 @@ def created_task(db, target, task_id):
     ).fetchone()
     data = dict(row)
     entity = data.pop("uuid")
-    record(db, "task.create", entity, **data)
+    record(db, "task.create", entity, action_ns=action_ns, **data)
 
 
 def task_rows(db, target, task_id=None, subtree=False):
-    if not device_id(db):
-        return {}
+    """Read the affected rows for activity, sync or both."""
     clause = "id=?"
     params = [target, task_id]
     if task_id is None:

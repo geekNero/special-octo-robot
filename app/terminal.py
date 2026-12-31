@@ -23,7 +23,7 @@ from prompt_toolkit.styles import Style
 from prompt_toolkit.widgets import Frame, TextArea
 from rich.cells import cell_len, set_cell_size
 
-from . import database, journal
+from . import activity, database, journal
 from .console_helper import get_priority_color
 from .models import Status
 from .picker import NEXT, Browser, deadline, list_choices, load_tasks
@@ -183,20 +183,21 @@ class TaskScreen:
 
             if service.automatic(self.db):
                 service.notify("window")
-        if self.remote is not None:
             self.app.pre_run_callables.append(
-                lambda: self.app.create_background_task(self.watch_sync())
+                lambda: self.app.create_background_task(self.watch_changes())
             )
         try:
             return self.app.run(set_exception_handler=False)
         except (EOFError, KeyboardInterrupt):
             return None
 
-    async def watch_sync(self):
+    async def watch_changes(self):
         # Run on the input loop so a reload never interrupts a key handler.
+        day = date.today()
         while True:
-            await asyncio.sleep(REFRESH_INTERVAL)
+            await asyncio.sleep(REFRESH_INTERVAL if self.remote is not None else 1)
             try:
+                day = activity.rollover(self.db, day)
                 self.check_sync()
             except sqlite3.OperationalError as error:
                 # Keep the last view usable and retry on the next tick.

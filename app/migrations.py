@@ -10,7 +10,7 @@ from uuid import uuid4
 
 from .dates import parse_date
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 SCHEMA = (
     """CREATE TABLE task_lists (
         id INTEGER PRIMARY KEY,
@@ -162,9 +162,21 @@ def add_sync_schema(db):
         WHERE state='pending'""")
 
 
+def add_activity_schema(db):
+    # Deleted tasks retain their contributions until the local window expires.
+    db.execute("""CREATE TABLE daily_activity (
+        date TEXT NOT NULL,
+        task_uuid TEXT NOT NULL,
+        selected INTEGER NOT NULL DEFAULT 0 CHECK(selected IN (0,1)),
+        completed INTEGER NOT NULL DEFAULT 0 CHECK(completed IN (0,1)),
+        time_spent INTEGER NOT NULL DEFAULT 0 CHECK(typeof(time_spent)='integer'),
+        PRIMARY KEY(date,task_uuid)
+    ) WITHOUT ROWID""")
+
+
 def upgrade(db: sqlite3.Connection, path: Path, current: str) -> Path | None:
     version = db.execute("PRAGMA user_version").fetchone()[0]
-    if version not in (0, 1, SCHEMA_VERSION):
+    if not 0 <= version <= SCHEMA_VERSION:
         raise ValueError(f"Unsupported database version {version}.")
     saved = None
     if version == 0:
@@ -174,8 +186,12 @@ def upgrade(db: sqlite3.Connection, path: Path, current: str) -> Path | None:
         db.execute("ALTER TABLE tasks ADD COLUMN time_spent INTEGER NOT NULL DEFAULT 0")
     elif version == 1:
         saved = backup(path, "pre-sync")
-    if version < SCHEMA_VERSION:
+    elif version == 2:
+        saved = backup(path, "pre-activity")
+    if version < 2:
         add_sync_schema(db)
+    if version < 3:
+        add_activity_schema(db)
         db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
     return saved
 

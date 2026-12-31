@@ -45,7 +45,8 @@ def restore_time(path: Path, source: Path) -> tuple[Path, int, int]:
         closing(sqlite3.connect(path.resolve().as_uri() + "?mode=rw", uri=True)) as db,
         write(db),
     ):
-        if db.execute("PRAGMA user_version").fetchone()[0] not in (1, SCHEMA_VERSION):
+        version = db.execute("PRAGMA user_version").fetchone()[0]
+        if not 1 <= version <= SCHEMA_VERSION:
             raise ValueError("Recovery requires an already upgraded Devcord database.")
         saved = upgrade(db, path, "tasks") or backup(path, "pre-time-restore")
         # Imported tasks have no creation timestamp. A new task in a recreated
@@ -66,7 +67,9 @@ def restore_time(path: Path, source: Path) -> tuple[Path, int, int]:
                            WHERE l.name=? AND t.id=?""",
                         (name, task_id),
                     ).fetchone()[0]
-                    journal.record(db, "task.time_adjust", entity, minutes=minutes)
+                    journal.record(
+                        db, "task.time_adjust", entity, minutes=minutes, recovered=True
+                    )
         return saved, restored, len(rows) - restored
 
 

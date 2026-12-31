@@ -8,7 +8,7 @@ import json
 from datetime import date
 from uuid import UUID, uuid4
 
-from . import application, database, journal
+from . import activity, application, database, journal
 from .journal import checkpoint
 from .models import Status
 
@@ -228,15 +228,22 @@ def change_fields(db, task, op, timestamp):
         (*after.values(), timestamp, task["uuid"]),
     )
 
+    if kind == "task.status":
+        activity.record(
+            db, task["uuid"], timestamp, before=task["status"], status=after["status"]
+        )
+
 
 def apply(db, op):
     kind, entity, data = op["kind"], op["entity_uuid"], op["payload"]
     if kind.startswith("list."):
         return change_list(db, op)
-    if kind == "task.create":
-        return create_task(db, entity, data)
-    task = lookup(db, "tasks", entity)
     timestamp = op["created_at"] // 1_000_000_000
+    if kind == "task.create":
+        create_task(db, entity, data)
+        activity.record(db, entity, timestamp, status=data["status"])
+        return
+    task = lookup(db, "tasks", entity)
     if kind in ("task.update", "task.status"):
         change_fields(db, task, op, timestamp)
     elif kind == "task.time_adjust":
@@ -246,6 +253,9 @@ def apply(db, op):
             "UPDATE tasks SET time_spent=time_spent+?,updated_at=? WHERE uuid=?",
             (data["minutes"], timestamp, entity),
         )
+        # Recovery imports a lifetime total with no known day of work.
+        if not data.get("recovered"):
+            activity.record(db, entity, timestamp, minutes=data["minutes"])
     elif kind == "task.delete":
         members = journal.task_rows(db, task["list_id"], task["id"], True)
         if journal.deletion_guard(members) != data["guard"]:

@@ -9,10 +9,11 @@ import sqlite3
 import sys
 import time
 from contextlib import closing, suppress
+from datetime import date
 
 import click
 
-from . import database, journal, mail_sync, service, sync, sync_cli
+from . import activity, database, journal, mail_sync, service, sync, sync_cli
 from .config import data_paths
 
 FLUSH_INTERVAL = 300
@@ -46,6 +47,7 @@ class Listener:
         self.db = db
         self.server = server
         self.stopping = False
+        self.day = date.today()
         self.waiting = None
         self.delay = 2
         self.check_at = time.monotonic() + FLUSH_INTERVAL
@@ -73,6 +75,9 @@ class Listener:
             sources.append(client.socket())
         clock_offset = time.time() - time.monotonic()
         while not self.stopping:
+            # A busy database can wait until the next wake-up, even during retry.
+            with suppress(sqlite3.OperationalError):
+                self.day = activity.rollover(self.db, self.day)
             now = time.monotonic()
             if now >= end or abs(time.time() - now - clock_offset) > 10:
                 return "renew"
